@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    Copyright (C) 2026 The LineageOS Project
+
+    SPDX-License-Identifier: Apache-2.0
+-->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="org.lineageos.sfworkload">
+
+    <application
+        android:allowBackup="false"
+        android:hardwareAccelerated="true"
+        android:theme="@android:style/Theme.Material.NoActionBar">
+        <!--
+            The activity is never recreated while a run is in progress: a configuration change is
+            recorded as an environment change by the run's own listeners instead, so a rotation, a
+            dark-mode switch, a density or font change cannot destroy the activity under a running
+            repetition and leave its replacement in front of the device.
+        -->
+        <activity
+            android:name=".WorkloadActivity"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|density|uiMode|fontScale|keyboard|keyboardHidden|navigation|locale|layoutDirection|mcc|mnc|touchscreen|colorMode|grammaticalGender|fontWeightAdjustment|assetsPaths"
+            android:excludeFromRecents="true"
+            android:exported="false" />
+    </application>
+
+    <instrumentation
+        android:name=".WorkloadInstrumentation"
+        android:targetPackage="org.lineageos.sfworkload" />
+</manifest>
