@@ -1,0 +1,61 @@
+{
+  "schema_version": 1,
+  "mode": "app",
+  "seed": 1,
+  "work_units": 200000,
+  "target_duration_ms": 16,
+  "worker_count": 1,
+  "burst_period_cycles": 0,
+  "burst_length_cycles": 0,
+  "burst_work_units": 0,
+  "hwui_draw_ops": 600,
+  "width_px": 128,
+  "height_px": 128,
+  "positions": [
+    [
+      [
+        0,
+        0
+      ]
+    ],
+    [
+      [
+        1,
+        0
+      ]
+    ]
+  ],
+  "colors_argb": [
+    "#ff000000",
+    "#ffffffff"
+  ],
+  "alpha": 1.0,
+  "opaque": true,
+  "z_order": [
+    0
+  ],
+  "allow_overlap": false,
+  "warmup_ms": 5000,
+  "duration_ms": 30000,
+  "repetitions": 1,
+  "prepare_timeout_ms": 10000,
+  "callback_timeout_ms": 2000,
+  "drain_timeout_ms": 2000,
+  "reset_settle_ms": 1000,
+  "evidence_timeout_ms": 10000,
+  "destruction_timeout_ms": 20000,
+  "max_inline_text": 1024,
+  "max_callbacks": 10000,
+  "phase_slack_ms": 5000,
+  "liveness_period_divisor": 4,
+  "liveness_min_period_ms": 50,
+  "refresh_hz_tolerance": 0.5,
+  "max_total_buffer_bytes": 268435456,
+  "max_position_entries": 65536,
+  "max_campaign_ms": 3600000,
+  "required_display_id": null,
+  "required_mode_id": null,
+  "required_refresh_hz": null,
+  "required_rotation": null,
+  "required_brightness": null
+}

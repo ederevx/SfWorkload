@@ -8,11 +8,14 @@ package org.lineageos.sfworkload;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.Process;
+import android.os.Trace;
 import android.view.Choreographer;
 import android.view.SurfaceControl;
 
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executor;
+import java.util.function.IntSupplier;
 import java.util.function.Supplier;
 
 /**
@@ -31,6 +34,10 @@ import java.util.function.Supplier;
 final class VsyncLoop implements Choreographer.VsyncCallback {
 
     private static final long NANOS_PER_MILLI = 1000000L;
+    private static final int TRACE_COOKIE_WARMUP = 0x51f011;
+    private static final int TRACE_COOKIE_MEASURE = 0x51f012;
+    private static final String TRACE_WARMUP = "SFWorkload:Warmup";
+    private static final String TRACE_MEASURE = "SFWorkload:Measure";
 
     private final RunConfig config;
     private final LayerScene scene;
@@ -39,11 +46,17 @@ final class VsyncLoop implements Choreographer.VsyncCallback {
     private final CompletableFuture<Bundle> result;
     private final Supplier<Bundle> runFacts;
     private final Runnable submissionStopped;
+    private final ModeEvidence renderEvidence;
+    private final IntSupplier surfaceGeneration;
     private final Handler handler = new Handler(Looper.getMainLooper());
 
     private Choreographer choreographer;
     private long startedNs;
+    private long measuredStartNs = -1L;
+    private long stoppedNs = -1L;
     private long frameIndex;
+    /** Continuous visual scene index: frame 0 is presented at create(), first callback uses 1. */
+    private long sceneFrameIndex = 1L;
     private long sequence;
     private int callbacks;
     private boolean measuring;
@@ -53,7 +66,8 @@ final class VsyncLoop implements Choreographer.VsyncCallback {
 
     VsyncLoop(RunConfig config, LayerScene scene, RunLedger ledger, Executor commitExecutor,
             CompletableFuture<Bundle> result, Supplier<Bundle> runFacts,
-            Runnable submissionStopped) {
+            Runnable submissionStopped, ModeEvidence renderEvidence,
+            IntSupplier surfaceGeneration) {
         this.config = config;
         this.scene = scene;
         this.ledger = ledger;
@@ -61,6 +75,8 @@ final class VsyncLoop implements Choreographer.VsyncCallback {
         this.result = result;
         this.runFacts = runFacts;
         this.submissionStopped = submissionStopped;
+        this.renderEvidence = renderEvidence;
+        this.surfaceGeneration = surfaceGeneration;
     }
 
     /** Posts the first callback; must run on the UI thread. */
@@ -71,6 +87,7 @@ final class VsyncLoop implements Choreographer.VsyncCallback {
         choreographer = Choreographer.getInstance();
         startedNs = System.nanoTime();
         started = true;
+        Trace.beginAsyncSection(TRACE_WARMUP, TRACE_COOKIE_WARMUP);
         choreographer.postVsyncCallback(this);
     }
 
@@ -109,6 +126,9 @@ final class VsyncLoop implements Choreographer.VsyncCallback {
         if (!measuring && elapsedNs >= config.warmupMs() * NANOS_PER_MILLI) {
             measuring = true;
             frameIndex = 0L;
+            measuredStartNs = callbackNs;
+            Trace.endAsyncSection(TRACE_WARMUP, TRACE_COOKIE_WARMUP);
+            Trace.beginAsyncSection(TRACE_MEASURE, TRACE_COOKIE_MEASURE);
         }
         final boolean measured = measuring;
 
@@ -117,15 +137,16 @@ final class VsyncLoop implements Choreographer.VsyncCallback {
 
         if (timelineFailure != null) {
             ledger.recordFailure("frame-timeline", timelineFailure, callbackNs);
+            recordCompositeRenderRow(sequence, measured, -1L, -1L, -1L, -1L, -1L,
+                    0, 0, 0, 0L, false, timelineFailure);
             stop("frame-timeline-unreadable");
             return;
         }
         if (vsyncId == RunConfig.NO_VSYNC_ID) {
-            ledger.recordFailure("frame-timeline",
-                    "protocol sentinel vsyncId=" + RunConfig.NO_VSYNC_ID + " with deadline="
-                            + deadlineNs + " expected=" + expectedNs
-                            + " (the sentinel is owned by the callback protocol, not a tunable)",
-                    callbackNs);
+            String failure = "protocol sentinel vsyncId=" + RunConfig.NO_VSYNC_ID;
+            ledger.recordFailure("frame-timeline", failure, callbackNs);
+            recordCompositeRenderRow(sequence, measured, -1L, -1L, -1L, -1L, -1L,
+                    0, 0, 0, 0L, false, failure);
             stop("frame-timeline-sentinel");
             return;
         }
@@ -135,17 +156,21 @@ final class VsyncLoop implements Choreographer.VsyncCallback {
         String incomplete = incompleteTimeline(frameTimeNanos, deadlineNs, expectedNs);
         if (incomplete != null) {
             ledger.recordFailure("frame-timeline", incomplete, callbackNs);
+            recordCompositeRenderRow(sequence, measured, -1L, -1L, -1L, -1L, -1L,
+                    0, 0, 0, 0L, false, incomplete);
             stop("frame-timeline-incomplete");
             return;
         }
         if (callbacks > config.maxCallbacks()) {
-            ledger.recordFailure("callback", "max_callbacks " + config.maxCallbacks()
-                    + " exceeded", callbackNs);
+            String failure = "max_callbacks " + config.maxCallbacks() + " exceeded";
+            ledger.recordFailure("callback", failure, callbackNs);
+            recordCompositeRenderRow(sequence, measured, -1L, -1L, -1L, -1L, -1L,
+                    0, 0, 0, 0L, false, failure);
             stop("max-callbacks");
             return;
         }
 
-        if (!submit(frameIndex, vsyncId)) {
+        if (!submit(sceneFrameIndex++, vsyncId, measured)) {
             frameIndex++;
             stop("submit-failed");
             return;
@@ -187,7 +212,7 @@ final class VsyncLoop implements Choreographer.VsyncCallback {
      * One submission, staged: construction, listener registration and application are separate
      * observable failures. Returns whether the submission was handed to the compositor.
      */
-    private boolean submit(long frame, long vsyncId) {
+    private boolean submit(long frame, long vsyncId, boolean measured) {
         final long submissionSequence = sequence;
         final long beforeApplyNs = System.nanoTime();
 
@@ -196,7 +221,7 @@ final class VsyncLoop implements Choreographer.VsyncCallback {
             transaction = scene.transaction(frame, vsyncId);
         } catch (RuntimeException e) {
             finishSubmission(submissionSequence, beforeApplyNs, "construct",
-                    e.getClass().getSimpleName() + ": " + e.getMessage());
+                    e.getClass().getSimpleName() + ": " + e.getMessage(), measured);
             return false;
         }
 
@@ -217,17 +242,46 @@ final class VsyncLoop implements Choreographer.VsyncCallback {
         } finally {
             transaction.close();
         }
-        finishSubmission(submissionSequence, beforeApplyNs, "submit", failure);
+        finishSubmission(submissionSequence, beforeApplyNs, "submit", failure, measured);
         return failure == null;
     }
 
     private void finishSubmission(long submissionSequence, long beforeApplyNs, String stage,
-            String failure) {
+            String failure, boolean measured) {
         final long afterApplyNs = System.nanoTime();
         if (failure != null && "construct".equals(stage)) {
             ledger.recordFailure(stage, failure, afterApplyNs);
         }
         ledger.recordSubmission(submissionSequence, beforeApplyNs, afterApplyNs, failure);
+        if (config.isSfComposite()) {
+            long checksum = config.seed() ^ (submissionSequence * 0x9E3779B97F4A7C15L);
+            recordCompositeRenderRow(
+                    submissionSequence, measured, beforeApplyNs, -1L, afterApplyNs, -1L, -1L,
+                    config.layerCount(), 1, config.layerCount(), checksum,
+                    failure == null, failure == null ? "" : failure);
+        }
+    }
+
+    private void recordCompositeRenderRow(long sequenceValue, boolean measured,
+            long renderStartNs, long geometryEndNs, long drawEndNs, long swapStartNs,
+            long swapEndNs, int drawCalls, int passes, int completedInstances, long checksum,
+            boolean success, String error) {
+        if (renderEvidence == null || !config.isSfComposite()) {
+            return;
+        }
+        String safeError = error == null ? ""
+                : error.replace(',', ';').replace('\n', ' ').replace('\r', ' ');
+        int generation = surfaceGeneration == null ? -1 : surfaceGeneration.getAsInt();
+        StringBuilder sb = new StringBuilder(192);
+        sb.append(sequenceValue).append(',').append(measured ? "measured" : "warmup").append(',')
+                .append(measured ? 1 : 0).append(',').append(config.payload()).append(',')
+                .append(Process.myTid()).append(',').append(generation).append(',')
+                .append(renderStartNs).append(',').append(geometryEndNs).append(',')
+                .append(drawEndNs).append(',').append(swapStartNs).append(',')
+                .append(swapEndNs).append(',').append(drawCalls).append(',').append(passes)
+                .append(',').append(completedInstances).append(',').append(checksum).append(',')
+                .append(success ? 1 : 0).append(',').append(safeError);
+        renderEvidence.addRenderRow(sb.toString());
     }
 
     /** Stops posting, drains the commit observations for a bounded window, then publishes. */
@@ -237,11 +291,17 @@ final class VsyncLoop implements Choreographer.VsyncCallback {
         }
         stopped = true;
         stopReason = reason;
+        stoppedNs = System.nanoTime();
         // Submission has ended. The callback-liveness watchdog must stop counting the drain window
         // as missing callbacks, or a healthy run trips its own watchdog while it drains.
         submissionStopped.run();
         if (choreographer != null) {
             choreographer.removeVsyncCallback(this);
+        }
+        if (measuring) {
+            Trace.endAsyncSection(TRACE_MEASURE, TRACE_COOKIE_MEASURE);
+        } else {
+            Trace.endAsyncSection(TRACE_WARMUP, TRACE_COOKIE_WARMUP);
         }
         handler.postDelayed(this::publish, config.drainTimeoutMs());
     }
@@ -253,9 +313,20 @@ final class VsyncLoop implements Choreographer.VsyncCallback {
         ledger.finish(System.nanoTime());
         Bundle summary = ledger.summary();
         summary.putString("stop_reason", stopReason);
+        summary.putLong("start_ns", startedNs);
+        summary.putLong("warmup_end_ns", measuredStartNs);
+        summary.putLong("measure_start_ns", measuredStartNs);
+        summary.putLong("stop_ns", stoppedNs);
+        summary.putLong("publish_ns", System.nanoTime());
         // The configuration is not copied into the result: it is a file, referenced by identity, so
         // the terminal bundle stays bounded whatever the configuration contains.
         summary.putString("config_hash", config.configHash());
+        if (config.isSfComposite()) {
+            summary.putString("payload", config.payload());
+            summary.putLong("layer_count", config.layerCount());
+            summary.putLong("coverage_permille", config.coveragePermille());
+            summary.putLong("resolved_coverage_permille", config.coveragePermille());
+        }
         // The run facts are taken before the future is completed, so the reader never observes a
         // bundle that is still being written.
         summary.putBundle("display", runFacts.get());
