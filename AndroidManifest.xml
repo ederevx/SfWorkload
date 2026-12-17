@@ -5,7 +5,9 @@
     SPDX-License-Identifier: Apache-2.0
 -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    package="org.lineageos.sfworkload">
+    package="org.lineageos.sfworkload"
+    android:versionCode="38"
+    android:versionName="18">
 
     <application
         android:allowBackup="false"

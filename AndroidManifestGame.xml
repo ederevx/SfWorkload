@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    Copyright (C) 2026 The LineageOS Project
+
+    SPDX-License-Identifier: Apache-2.0
+-->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="org.lineageos.sfworkload.game"
+    android:versionCode="38"
+    android:versionName="18">
+
+    <application
+        android:allowBackup="false"
+        android:appCategory="game"
+        android:hardwareAccelerated="true"
+        android:theme="@android:style/Theme.Material.NoActionBar">
+        <!--
+            The game-category variant is the same workload implementation as the normal variant.
+            Its only package-level difference is the package identity and the manifest category,
+            which makes HintManagerService remap its public createHintSession calls from the
+            incoming APP tag to GAME. The Activity is never recreated while a run is in progress.
+        -->
+        <activity
+            android:name="org.lineageos.sfworkload.WorkloadActivity"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|density|uiMode|fontScale|keyboard|keyboardHidden|navigation|locale|layoutDirection|mcc|mnc|touchscreen|colorMode|grammaticalGender|fontWeightAdjustment|assetsPaths"
+            android:excludeFromRecents="true"
+            android:exported="false" />
+    </application>
+
+    <instrumentation
+        android:name="org.lineageos.sfworkload.WorkloadInstrumentation"
+        android:targetPackage="org.lineageos.sfworkload.game" />
+</manifest>

@@ -6,6 +6,19 @@
 android_app {
     name: "OnePlusSfWorkload",
     srcs: ["src/**/*.java"],
+    manifest: "AndroidManifest.xml",
+    sdk_version: "current",
+    min_sdk_version: "current",
+    target_sdk_version: "current",
+    system_ext_specific: true,
+}
+
+// Same implementation and source tree; a distinct package identity and android:appCategory="game"
+// are the only differences. No shared UID: each APK is a separate ordinary application package.
+android_app {
+    name: "OnePlusSfWorkloadGame",
+    srcs: ["src/**/*.java"],
+    manifest: "AndroidManifestGame.xml",
     sdk_version: "current",
     min_sdk_version: "current",
     target_sdk_version: "current",

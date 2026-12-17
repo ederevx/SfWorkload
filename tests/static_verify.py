@@ -1,0 +1,184 @@
+#!/usr/bin/env python3
+"""Static checks for the sfworkload v3 payloads, presets and render evidence."""
+import json
+import pathlib
+import re
+import sys
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+DEFAULT = json.loads((ROOT / "assets/default-run.json").read_text())
+KNOWN = set(DEFAULT)
+
+PAYLOAD_MATRIX = {
+    "sf": {"legacy", "sf_composite"},
+    "hwui": {"legacy", "hwui_agsl"},
+    "app": {"legacy", "engine_gles3"},
+    "game": {"legacy", "engine_gles3"},
+}
+RANGES = {
+    "coverage_permille": (100, 1000),
+    "mesh_grid": (4, 128),
+    "instance_count": (1, 256),
+    "shader_iterations": (1, 64),
+    "render_passes": (1, 8),
+    "render_scale_permille": (250, 1000),
+    "worker_count": (1, 4),
+    "max_callbacks": (1, 20000),
+}
+RENDER_HEADER = (
+    "sequence,phase,measured,payload,producer_tid,surface_generation,render_start_ns,"
+    "geometry_end_ns,draw_end_ns,swap_start_ns,swap_end_ns,draw_calls,passes,"
+    "completed_instances,checksum,success,error"
+)
+EXPECTED_PRESETS = {
+    "hwui-agsl-medium.json": ("hwui", "hwui_agsl", {"hwui_draw_ops": 600, "shader_iterations": 4}),
+    "hwui-agsl-heavy.json": ("hwui", "hwui_agsl", {"hwui_draw_ops": 1200, "shader_iterations": 8}),
+    "app-gles3-medium.json": ("app", "engine_gles3", {
+        "worker_count": 2, "mesh_grid": 32, "instance_count": 16,
+        "shader_iterations": 4, "render_passes": 2, "render_scale_permille": 750,
+    }),
+    "app-gles3-heavy.json": ("app", "engine_gles3", {
+        "worker_count": 3, "mesh_grid": 64, "instance_count": 32,
+        "shader_iterations": 8, "render_passes": 3, "render_scale_permille": 1000,
+    }),
+    "game-gles3-medium.json": ("game", "engine_gles3", {
+        "worker_count": 2, "mesh_grid": 32, "instance_count": 16,
+        "shader_iterations": 4, "render_passes": 2, "render_scale_permille": 750,
+    }),
+    "game-gles3-heavy.json": ("game", "engine_gles3", {
+        "worker_count": 3, "mesh_grid": 64, "instance_count": 32,
+        "shader_iterations": 8, "render_passes": 3, "render_scale_permille": 1000,
+    }),
+}
+
+
+def fail(message):
+    print("FAIL:", message)
+    sys.exit(1)
+
+
+def check_preset(path, require_new):
+    try:
+        obj = json.loads(path.read_text())
+    except Exception as exc:
+        fail(f"{path.name}: invalid JSON: {exc}")
+    unknown = set(obj) - KNOWN
+    if unknown:
+        fail(f"{path.name}: unknown keys {sorted(unknown)}")
+    merged = dict(DEFAULT)
+    merged.update(obj)
+    mode = merged.get("mode")
+    payload = merged.get("payload")
+    if merged.get("schema_version") != 1:
+        fail(f"{path.name}: schema_version must be 1")
+    if mode not in PAYLOAD_MATRIX:
+        fail(f"{path.name}: invalid mode {mode}")
+    if payload not in PAYLOAD_MATRIX[mode]:
+        fail(f"{path.name}: payload {payload} not allowed for mode {mode}")
+    for key, (lo, hi) in RANGES.items():
+        value = merged.get(key)
+        if not isinstance(value, int) or isinstance(value, bool) or not (lo <= value <= hi):
+            fail(f"{path.name}: {key}={value!r} not in [{lo},{hi}]")
+    if not isinstance(merged.get("animate_transform"), bool):
+        fail(f"{path.name}: animate_transform must be boolean")
+    if mode in ("app", "game") and merged["worker_count"] > merged["work_units"]:
+        fail(f"{path.name}: worker_count > work_units")
+    if require_new:
+        if payload == "legacy":
+            fail(f"{path.name}: new preset must select a new payload")
+        if merged.get("warmup_ms") != 5000 or merged.get("duration_ms") != 30000:
+            fail(f"{path.name}: qualification preset must use 5000/30000 ms")
+        if merged.get("repetitions") != 1:
+            fail(f"{path.name}: qualification preset must use one repetition")
+    return merged
+
+
+def main():
+    # Default asset: legacy-compatible new fields.
+    for key, expected in {
+        "payload": "legacy", "coverage_permille": 1000, "mesh_grid": 32,
+        "instance_count": 16, "shader_iterations": 4, "render_passes": 1,
+        "render_scale_permille": 1000, "animate_transform": False,
+    }.items():
+        if DEFAULT.get(key) != expected:
+            fail(f"default-run {key}={DEFAULT.get(key)!r}, expected {expected!r}")
+
+    presets = sorted((ROOT / "presets").glob("*.json"))
+    if len(presets) < 21:
+        fail(f"expected at least 21 presets, found {len(presets)}")
+    for path in presets:
+        check_preset(path, path.name in EXPECTED_PRESETS)
+    for name, (mode, payload, fields) in EXPECTED_PRESETS.items():
+        merged = check_preset(ROOT / "presets" / name, True)
+        if merged["mode"] != mode or merged["payload"] != payload:
+            fail(f"{name}: wrong mode/payload")
+        for key, value in fields.items():
+            if merged.get(key) != value:
+                fail(f"{name}: {key}={merged.get(key)!r}, expected {value!r}")
+
+    # Render evidence schema and emission.
+    mode_evidence = (ROOT / "src/org/lineageos/sfworkload/ModeEvidence.java").read_text()
+    header_match = re.search(r'RENDER_HEADER\s*=\s*(.*?);', mode_evidence, re.S)
+    if not header_match:
+        fail("ModeEvidence RENDER_HEADER not found")
+    header = "".join(re.findall(r'"([^"]*)"', header_match.group(1)))
+    if header != RENDER_HEADER:
+        fail(f"ModeEvidence RENDER_HEADER mismatch: {header!r}")
+    for needle in ('"render_file"', "requiresRenderEvidence()", "addRenderRow"):
+        if needle not in mode_evidence:
+            fail(f"ModeEvidence missing {needle}")
+    run_config = (ROOT / "src/org/lineageos/sfworkload/RunConfig.java").read_text()
+    for needle in ('"render_file"', '"render_file_sha256"', '"render_file_error"', '"shader_error"'):
+        if needle not in run_config:
+            fail(f"RunConfig result allowlist missing {needle}")
+    mode_run = (ROOT / "src/org/lineageos/sfworkload/ModeRun.java").read_text()
+    for needle in ("renderRow(", "renderSwapped", "isEngineGles()", "isHwuiAgs()"):
+        if needle not in mode_run:
+            fail(f"ModeRun missing {needle}")
+    vloop = (ROOT / "src/org/lineageos/sfworkload/VsyncLoop.java").read_text()
+    for needle in ("recordCompositeRenderRow", "isSfComposite()", "renderEvidence.addRenderRow"):
+        if needle not in vloop:
+            fail(f"VsyncLoop missing {needle}")
+
+    # AGSL implementation: cached RuntimeShader, explicit failure, bounded draws.
+    view = (ROOT / "src/org/lineageos/sfworkload/ModeWorkloadView.java").read_text()
+    for needle in ("RuntimeShader", "new RuntimeShader(AGSL_SOURCE)", "setFloatUniform",
+                   "throw new IllegalStateException", "agslSourceHash", "RuntimeShader unavailable"):
+        if needle not in view:
+            fail(f"ModeWorkloadView missing {needle}")
+    if "agslShader == null" in view and "return" in view.split("agslShader == null", 1)[1][:200].lower():
+        pass  # explicit throw is required and checked below
+    if "throw new IllegalStateException(\"RuntimeShader is not available" not in view:
+        fail("AGSL null shader must fail explicitly, not fall back")
+
+    # Engine implementation: EGL owner, FBOs, no per-frame compile/readback/forced sync.
+    engine = (ROOT / "src/org/lineageos/sfworkload/EngineRenderer.java").read_text()
+    for needle in ("EGL14.eglCreateContext", "EGL14.eglCreateWindowSurface", "EGL14.eglSwapBuffers",
+                   "GLES30.GL_RGBA8", "glGenFramebuffers", "glGenVertexArrays",
+                   "glDrawElements", "glUniform1f", "glUniform4f"):
+        if needle not in engine:
+            fail(f"EngineRenderer missing {needle}")
+    for forbidden in ("glReadPixels", "glFinish", "GLSurfaceView"):
+        if forbidden in engine:
+            fail(f"EngineRenderer contains forbidden {forbidden}")
+    render_body = engine.split("RenderResult render(", 1)[1].split("String eglVendor", 1)[0]
+    for forbidden in ("glCompileShader", "glLinkProgram", "glBufferData", "glTexImage2D"):
+        if forbidden in render_body:
+            fail(f"EngineRenderer per-frame render contains forbidden {forbidden}")
+    pool = (ROOT / "src/org/lineageos/sfworkload/HintWorkerPool.java").read_text()
+    for needle in ("initEngineOnWorker", "closeEngineOnWorker", "engine.fillInstanceSlice",
+                   "engine.render(", "geometryEndNs"):
+        if needle not in pool:
+            fail(f"HintWorkerPool missing {needle}")
+    if "index == 0" not in pool:
+        fail("HintWorkerPool must assign worker 0 as EGL owner")
+
+    # Result/evidence render rows must be wired for every new payload callback path.
+    if "isSfComposite()" not in (ROOT / "src/org/lineageos/sfworkload/WorkloadActivity.java").read_text():
+        fail("WorkloadActivity must create SF composite render evidence")
+
+    print(f"OK: {len(presets)} presets, render schema, AGSL, engine, worker ownership, allowlists")
+
+
+if __name__ == "__main__":
+    main()

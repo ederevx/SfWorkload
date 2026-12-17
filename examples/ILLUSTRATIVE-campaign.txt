@@ -1,0 +1,4 @@
+ILLUSTRATIVE EXAMPLE (not measured)
+producer_status=complete
+invalid_repetitions=0
+repetition_count=1
