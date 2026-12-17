@@ -320,6 +320,14 @@ def main():
                    "engine.render(", "geometryEndNs"):
         if needle not in pool:
             fail(f"HintWorkerPool missing {needle}")
+    if "implements BooleanSupplier" not in pool or "public boolean getAsBoolean()" not in pool:
+        fail("HintWorkerPool must reuse Cycle as its cancellation supplier")
+    worker_calls = pool.split("engine.fillInstanceSlice(", 1)
+    if len(worker_calls) != 2:
+        fail("HintWorkerPool fillInstanceSlice call missing")
+    worker_call = worker_calls[1].split(";", 1)[0]
+    if "() ->" in worker_call or ", cycle)" not in worker_call:
+        fail("HintWorkerPool must pass Cycle without allocating a cancellation lambda")
     if "index == 0" not in pool:
         fail("HintWorkerPool must assign worker 0 as EGL owner")
 

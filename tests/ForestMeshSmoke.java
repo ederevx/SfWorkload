@@ -226,6 +226,12 @@ public final class ForestMeshSmoke {
         ForestLeaves terrain = new ForestLeaves(64, 2, 1, smallMesh, 4);
         checkTerrainInterpolation(terrain, smallMesh);
 
+        ForestLeaves cancelled = new ForestLeaves(512, 2, 1, mesh, trees);
+        int[] checks = {0};
+        long cancelledHash = cancelled.stepSlice(0, 1, 1, () -> ++checks[0] > 1);
+        check(cancelledHash == 0L, "cancelled leaf slice returns zero");
+        check(checks[0] >= 2, "cancelled leaf slice checked at a block boundary");
+
         ForestLeaves fallA = new ForestLeaves(64, 4, 99, mesh, trees);
         ForestLeaves fallB = new ForestLeaves(64, 4, 99, mesh, trees);
         stepLeavesRange(fallA, 1, 600, 2);

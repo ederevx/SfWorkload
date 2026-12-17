@@ -23,6 +23,7 @@ import java.util.concurrent.atomic.AtomicIntegerArray;
 import java.util.concurrent.atomic.AtomicLongArray;
 import java.util.concurrent.atomic.AtomicReferenceArray;
 import java.util.concurrent.locks.ReentrantLock;
+import java.util.function.BooleanSupplier;
 
 /**
  * Persistent named worker pool and explicit public PerformanceHintManager session.
@@ -117,7 +118,7 @@ final class HintWorkerPool {
     private static final int STATE_CANCELLED = 3;
     private static final int STATE_FAILED = 4;
 
-    private static final class Cycle {
+    private static final class Cycle implements BooleanSupplier {
         final long sequence;
         final long frameIndex;
         final String phase;
@@ -154,6 +155,12 @@ final class HintWorkerPool {
             this.completedUnits = new AtomicIntegerArray(workerCount);
             this.errors = new AtomicReferenceArray<>(workerCount);
             this.done = new CountDownLatch(workerCount);
+        }
+
+        @Override
+        public boolean getAsBoolean() {
+            return state.get() == STATE_CANCELLED
+                    || SystemClock.uptimeNanos() >= deadlineNs;
         }
     }
 
@@ -646,8 +653,7 @@ final class HintWorkerPool {
             }
             long geometryChecksum = mix64(cycle.seed ^ (cycle.sequence * 0xD1B54A32D192ED03L));
             long leafChecksum = engine.fillInstanceSlice(index, workerCount, cycle.sequence,
-                    cycle.seed, geometryChecksum, () -> cycle.state.get() == STATE_CANCELLED
-                            || SystemClock.uptimeNanos() >= cycle.deadlineNs);
+                    cycle.seed, geometryChecksum, cycle);
             if (cycle.state.get() == STATE_CANCELLED) {
                 cycle.errors.compareAndSet(index, null,
                         "cancelled during leaf simulation");
