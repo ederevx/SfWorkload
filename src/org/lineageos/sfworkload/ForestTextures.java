@@ -274,9 +274,9 @@ final class ForestTextures {
             for (int xi = 0; xi < 2; xi++) {
                 int o = (ys[yi] * width + xs[xi]) * 4;
                 double alpha = raw[o + 3];
-                r += raw[o];
-                g += raw[o + 1];
-                b += raw[o + 2];
+                r += raw[o] * alpha;
+                g += raw[o + 1] * alpha;
+                b += raw[o + 2] * alpha;
                 a += alpha;
                 sr += raw[o];
                 sg += raw[o + 1];

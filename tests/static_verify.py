@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
 """Static checks for the sfworkload v3 payloads, presets and render evidence."""
 import json
 import pathlib

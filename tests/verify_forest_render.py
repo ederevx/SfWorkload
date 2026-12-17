@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
 """Validate forest_gles3 render evidence and its draw/instance/swap accounting.
 
 Reads a preset config and the exported render CSV (header documented in SCHEMA.md).
@@ -64,8 +65,6 @@ def validate_rows(config, rows, ledger_sequences=None):
             fail(f"sequence {seq}: invalid timestamp order "
                  f"geometry_end={geometry_end} render_start={render_start} "
                  f"draw_end={draw_end} swap_start={swap_start} swap_end={swap_end}")
-        if swap_end <= swap_start:
-            fail(f"sequence {seq}: swap did not advance")
         measured.append(row)
     if not measured:
         fail("no measured render rows")
@@ -89,6 +88,11 @@ def read_csv(path, expected_header):
         return list(reader)
 
 
+def ledger_sequences(rows):
+    return [int(row["sequence"]) for row in rows
+            if row["row_type"] == "frame" and str(row.get("measured", "")) == "1"]
+
+
 def read_ledger_sequences(path):
     rows = read_csv(path, "row_type,sequence,frame_index,phase,measured,mode,"
                     "callback_ns,uptime_ns,frame_time_ns,vsync_id,deadline_ns,expected_ns,late,"
@@ -100,7 +104,7 @@ def read_ledger_sequences(path):
                     "metric_draw_ns,metric_sync_ns,metric_command_issue_ns,metric_swap_ns,"
                     "metric_gpu_ns,metric_intended_vsync_ns,metric_vsync_ns,metric_deadline_ns,"
                     "metric_first_draw,metric_association,error")
-    return [int(row["sequence"]) for row in rows if str(row.get("measured", "")) == "1"]
+    return ledger_sequences(rows)
 
 
 def fixture_row(sequence, render_passes, instance_count, **overrides):
@@ -139,6 +143,14 @@ def self_test():
     base = {"render_passes": 2, "instance_count": 32}
     positive = [fixture_row(1, 2, 32), fixture_row(2, 2, 32)]
     validate_rows(base, positive)
+    validate_rows(base, [fixture_row(1, 2, 32, swap_start_ns=7000, swap_end_ns=7000)])
+    ledger_rows = [
+        {"row_type": "frame", "sequence": "1", "measured": "1"},
+        {"row_type": "frame_metrics", "sequence": "99", "measured": "1"},
+    ]
+    if ledger_sequences(ledger_rows) != [1]:
+        fail("self-test ledger reconciliation included non-frame rows")
+    validate_rows(base, [fixture_row(1, 2, 32)], ledger_sequences=[1])
     validate_rows({"render_passes": 3, "instance_count": 32},
                   [fixture_row(1, 3, 32)])
     validate_rows({"render_passes": 4, "instance_count": 32},

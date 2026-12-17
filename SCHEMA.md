@@ -138,12 +138,16 @@ workers). `target_duration_ms` is constant for the whole session and is passed t
   foliage (128x128, 8 levels; periodic 10x10 leaf lattice, cutout 0.48,
   alpha-weighted mips, about 58% base coverage and 53% at 8x8) RGBA8 textures
   sampled with `GL_LINEAR_MIPMAP_LINEAR`, a procedural sky with
-  sun/clouds/haze and height fog, a `GL_DEPTH_COMPONENT24` shadow-map depth pass
-  with polygon-offset bias and PCF, metallic/roughness PBR lighting
-  (GGX/Smith/Schlick, multi-iteration lighting), jittered multi-pass color
-  rendering alternating the two RGBA8 FBOs, and a post pass (resolve, glow,
-  vignette, gamma). Pass 0 is the shadow depth pass; passes 1..N-1 are color
-  passes; the post pass resolves the last two color targets. `forest_gles3`
+  sun/clouds/haze and height fog, and a `GL_DEPTH_COMPONENT24` shadow-map depth
+  pass with polygon-offset bias and PCF. Distance-dependent leaf-card
+  contraction fades card detail as trees leave the near field (squared camera
+  distance 100..400). Directional diffuse lighting is used for
+  `shader_iterations=1`, and metallic/roughness PBR lighting
+  (GGX/Smith/Schlick) for higher iteration counts. Jittered color rendering
+  alternates the two RGBA8 FBOs, and a post pass applies resolve, vignette and
+  gamma. Pass 0 is the shadow depth pass; passes 1..N-1 are color passes; the
+  post pass samples the last color target and blends the previous target when
+  at least two color passes were rendered. `forest_gles3`
   requires `render_passes >= 2` and `instance_count >= 4` trees; each frame
   performs exactly `5*render_passes - 1` draw calls (3 shadow, 5 per color pass,
   1 post) and completes `instance_count * render_passes` instances. Instanced

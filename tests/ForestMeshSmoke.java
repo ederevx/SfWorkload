@@ -66,6 +66,7 @@ public final class ForestMeshSmoke {
         checkTexture(ground, 256, 256, 9);
         checkTexture(foliage, 128, 128, 8);
         checkCoverage(foliage);
+        checkFoliageMipColors(foliage);
         checkTextureDeterminism(1, 2);
 
         float[] samples = {-24f, -3.5f, 0f, 7.25f, 24f};
@@ -329,6 +330,85 @@ public final class ForestMeshSmoke {
                 double here = coverage(texture.levels[level]);
                 check(Math.abs(here - base) <= 0.08,
                         "foliage mip coverage level " + level + ": " + here + " vs " + base);
+            }
+        }
+    }
+
+    private static void checkFoliageMipColors(ForestTextures.Texture texture) {
+        int width = texture.width;
+        int height = texture.height;
+        ByteBuffer base = texture.levels[0];
+        ByteBuffer mip1 = texture.levels[1];
+        int mipWidth = Math.max(1, width >> 1);
+        int mipHeight = Math.max(1, height >> 1);
+        for (int y = 0; y < mipHeight; y++) {
+            for (int x = 0; x < mipWidth; x++) {
+                int x0 = Math.min(width - 1, x * 2);
+                int x1 = Math.min(width - 1, x * 2 + 1);
+                int y0 = Math.min(height - 1, y * 2);
+                int y1 = Math.min(height - 1, y * 2 + 1);
+                int[] xs = {x0, x1};
+                int[] ys = {y0, y1};
+                double wr = 0.0;
+                double wg = 0.0;
+                double wb = 0.0;
+                double wa = 0.0;
+                double ur = 0.0;
+                double ug = 0.0;
+                double ub = 0.0;
+                for (int yi = 0; yi < 2; yi++) {
+                    for (int xi = 0; xi < 2; xi++) {
+                        int o = (ys[yi] * width + xs[xi]) * 4;
+                        int r = base.get(o) & 0xff;
+                        int g = base.get(o + 1) & 0xff;
+                        int b = base.get(o + 2) & 0xff;
+                        int a = base.get(o + 3) & 0xff;
+                        wr += r * (double) a;
+                        wg += g * (double) a;
+                        wb += b * (double) a;
+                        ur += r;
+                        ug += g;
+                        ub += b;
+                        wa += a;
+                    }
+                }
+                int out = (y * mipWidth + x) * 4;
+                int mr = mip1.get(out) & 0xff;
+                int mg = mip1.get(out + 1) & 0xff;
+                int mb = mip1.get(out + 2) & 0xff;
+                double er = wa > 0.0 ? wr / wa : ur * 0.25;
+                double eg = wa > 0.0 ? wg / wa : ug * 0.25;
+                double eb = wa > 0.0 ? wb / wa : ub * 0.25;
+                check(Math.abs(mr - er) <= 1.0,
+                        "foliage mip1 red mismatch at " + x + "," + y + ": " + mr + " vs " + er);
+                check(Math.abs(mg - eg) <= 1.0,
+                        "foliage mip1 green mismatch at " + x + "," + y + ": " + mg + " vs " + eg);
+                check(Math.abs(mb - eb) <= 1.0,
+                        "foliage mip1 blue mismatch at " + x + "," + y + ": " + mb + " vs " + eb);
+            }
+        }
+        int[] min = {255, 255, 255};
+        int[] max = {0, 0, 0};
+        for (int i = 0; i < width * height; i++) {
+            int o = i * 4;
+            for (int c = 0; c < 3; c++) {
+                int v = base.get(o + c) & 0xff;
+                min[c] = Math.min(min[c], v);
+                max[c] = Math.max(max[c], v);
+            }
+        }
+        for (int level = 1; level < texture.levels.length; level++) {
+            int w = Math.max(1, width >> level);
+            int h = Math.max(1, height >> level);
+            ByteBuffer levelBuffer = texture.levels[level];
+            for (int i = 0; i < w * h; i++) {
+                int o = i * 4;
+                for (int c = 0; c < 3; c++) {
+                    int v = levelBuffer.get(o + c) & 0xff;
+                    check(v >= min[c] - 1 && v <= max[c] + 1,
+                            "foliage mip" + level + " channel " + c + " outside base extrema: "
+                                    + v + " not in [" + min[c] + "," + max[c] + "]");
+                }
             }
         }
     }

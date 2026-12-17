@@ -19,9 +19,12 @@ permissions.
   `payload=forest_gles3` adds a genuine 3D forest workload: heightfield terrain,
   instanced trees with detailed trunks/branches and foliage clusters/cards,
   deterministic procedural bark/ground/foliage textures with filtered mip
-  chains and alpha cutout, PBR-style metallic/roughness lighting with a
-  shadow-map depth pass and PCF, procedural sky and fog, and multi-pass
-  post-processing, with medium/heavy and `*-forest-hq-750/800/875` presets.
+  chains and alpha cutout, directional diffuse lighting for
+  `shader_iterations=1` (metallic/roughness PBR for higher iteration counts),
+  a shadow-map depth pass with corrected bias and PCF, depth-dependent height
+  fog, procedural sky, and simplified vignette/gamma post-processing.
+  Medium/heavy presets cover app and game; APP-only HQ presets are
+  `app-forest-hq-750`, `app-forest-hq-800` and `app-forest-hq-875`.
 
 `game` uses the separate `org.lineageos.sfworkload.game` package with
 `android:appCategory="game"`; the two APKs share the same DEX and assets and
