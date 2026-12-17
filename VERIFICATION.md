@@ -2,7 +2,105 @@
 
 Module and APK names were later genericized from `OnePlusSfWorkload`/
 `OnePlusSfWorkloadGame` to `SfWorkload`/`SfWorkloadGame`; historical build
-sections below keep the module names that were built at the time.
+sections below keep the module names that were built at the time. The source
+repository was also renamed from `ederevx/OnePlusSfWorkload` to
+`ederevx/SfWorkload` (remote `git@github.com:ederevx/SfWorkload.git`) with
+its commit history unchanged.
+
+## Actual build, static and host verification results (2026-12-17, build13 / forest3d-hq2)
+
+The genericization commit `afb0f882f5006f19beaafae4bd01f41d245d1826` renames the
+app modules and documented targets to `SfWorkload`/`SfWorkloadGame` and keeps
+the Android package identities unchanged. It is followed by the HQ2
+falling-leaf implementation commit `b6f28afdaa4a4f0a68033dbf2f02ddf2a22e7033`
+(tree `063f4c5db3d3564487eeeb14b66e80e4f69a86c8`), which is the code/build HEAD
+for build13; a later documentation-only commit adds this verification section.
+The patch baseline is `92ad5ad6866cdd404539bfeb0452c248aad8b906` and the final
+tree includes both commits. Build12 staging is retained unchanged.
+
+HQ2 extends `forest_gles3` with opt-in falling-leaf physics
+(`forest_leaf_physics_version=1`, `forest_leaf_count`, `forest_leaf_substeps`):
+8192 seeded particles per HQ2 preset integrated in fixed 60 Hz equal substeps
+on contiguous slices of the existing hint workers, direct rendered-heightfield
+collision and deterministic respawn, packed instance upload once per callback,
+and one dedicated instanced cutout leaf draw per color pass (excluded from the
+shadow pass). The three leaf fields are appended to canonical configuration
+text only when leaf physics is enabled, preserving legacy configuration
+hashes; leaf-enabled draw and completed-instance formulas are
+`5*render_passes - 1 + (render_passes - 1)` and
+`instance_count * render_passes + forest_leaf_count * (render_passes - 1)`.
+Legacy formulas remain `5*render_passes - 1` and
+`instance_count * render_passes`. New APP-only presets at HQ875 are
+`app-forest-hq2-p2`, `app-forest-hq2-p4` and `app-forest-hq2-p8`
+(`forest_leaf_count=8192`, `forest_leaf_substeps=2/4/8`, otherwise identical to
+`app-forest-hq-875`). Both manifests are versionCode 41 / versionName 21. No
+device execution or device configuration change was performed.
+
+Build command (successful, exit 0, 04:53; log
+`/home/ederevx/roms/lineage-24-4-19/logs/build13.log`, 12232 bytes, sha256
+`8f1b78628ce9b6f36b86690d936798192544e2797d1ba380e56923438ce32e86`):
+`cd /home/ederevx/roms/lineage-24-4-19 && source build/envsetup.sh && lunch lineage_dumpling-cp2a-user && m SfWorkload SfWorkloadGame -j32`
+
+Output APKs:
+
+- normal: `/home/ederevx/roms/lineage-24-4-19/out/target/product/dumpling/system_ext/app/SfWorkload/SfWorkload.apk`
+  - size 233764 bytes
+  - SHA-256 `1e6c2b60b96028146f80f643da80e59b2e150b7f62e2812f6ab1cc5abd11a34f`
+- game: `/home/ederevx/roms/lineage-24-4-19/out/target/product/dumpling/system_ext/app/SfWorkloadGame/SfWorkloadGame.apk`
+  - size 233764 bytes
+  - SHA-256 `d706267d8f17ab4d6d892d670f46a68f0379af1cfc17b843ee5e5e7ccaa3cbe4`
+
+Verified via `aapt2 dump badging` / `dump xmltree`, `apksigner verify
+--print-certs`, and zip/DEX inspection (transcript
+`/home/ederevx/roms/lineage-24-4-19/logs/build13-verify.txt`, 6328 bytes,
+sha256 `dbb269c0258adceb04e40ccde7826986c1fe448c9874e94378b6b320d56867e4`):
+
+- packages `org.lineageos.sfworkload` and `org.lineageos.sfworkload.game`,
+  versionCode 41, versionName 21, minSdkVersion 37, no `uses-permission`,
+  normal manifest has no `appCategory`, game manifest has
+  `android:appCategory=0` (`CATEGORY_GAME`), Activity and instrumentation
+  targets preserved.
+- Both APKs are V3.0-signed with the unchanged certificate SHA-256
+  `ae92b1f0ec7d317cf923b48c9965f0f580019e0605f55ddc65c33ac21460bf37` and
+  SHA-1 `14d6d51b55b1f74a4c7aae9a654d160938d5aab1`.
+- Each APK contains 4 entries; `assets/default-run.json` byte-matches the source
+  asset; `classes.dex` files are byte-identical, 223720 bytes, SHA-256
+  `52b4bb747b9e3e3a1e6c2a36fcd6c4dcf8ad738064c2d96e52e51ae8d32eab2c`.
+  DEX strings contain `forest_gles3`, `ForestRenderer`, `ForestLeaves`,
+  `forest_leaf_physics_version`, `forest_leaf_count`, `forest_leaf_substeps`,
+  `glDrawElementsInstanced`, `glDrawArraysInstanced`,
+  `glVertexAttribDivisor`, and `sampler2DShadow`, and contain neither
+  `glReadPixels` nor `glFinish`.
+
+Static and host verification (all in the build13 verify transcript):
+
+- `python3 -I tests/static_verify.py` → `OK: 35 presets, render schema, AGSL,
+  engine, forest, worker ownership, allowlists` (source and module copy).
+- `python3 -I tests/verify_forest_render.py --self-test` → `OK: forest render
+  verifier self-test (positives and negatives)`, including legacy and
+  leaf-enabled draw/instance fixtures, shadow-pass overcount, partial
+  population, unknown physics version and disabled-with-particles rejection.
+- `tests/ForestMeshSmoke.java` → `OK: leaf physics full-run stateHash=
+  add0e9067a94e032 integrations=34406400 respawnGenerationSum=89553` and
+  `OK: forest mesh/shader/texture smoke (60 meshes, 4 tree counts, 14 shader
+  sources, 3 material textures)`. Leaf physics checks cover independent
+  determinism, different-seed divergence, 1/2/4-worker partitions, reverse
+  worker order, odd population 8191 coverage, terrain vertex and both triangle
+  interiors, deterministic respawn generations, warmup-boundary continuity,
+  equal simulated time across 2/4/8 substeps, maximum count/substeps allocation
+  and legacy/enabled shader hash list separation.
+- All 14 GLSL ES 3.00 sources passed `glslangValidator` 11.0.0 validation and
+  the leaf vertex/fragment pair linked (`-l`).
+- Full host `javac` against `prebuilts/sdk/current/public/android.jar` compiled
+  all source files (36 classes) with no errors.
+- Host-side deterministic P4 position-density diagnostic (not a device render)
+  at sequence 300: stateHash `d9af10af19d28878`, respawnGenerationSum 12202;
+  at sequence 2100: stateHash `454be5f76d2985d5`, respawnGenerationSum 89536.
+- Material reference exports under `references/` are unchanged from build12
+  because `ForestTextures.java` is unchanged; falling leaf cards reuse the
+  deterministic foliage cutout material by selecting one of its 10x10 lattice
+  cells. `references/` remains host material/diagnostic exports, not device
+  screenshots.
 
 ## Actual build and static verification results (2026-12-17, build12 / forest3d-hq; supersedes build11)
 
