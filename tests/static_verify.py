@@ -354,6 +354,22 @@ def main():
         if "uses-permission" in t:
             fail(f"{mf}: no permissions allowed")
 
+    bp = (ROOT / "Android.bp").read_text()
+    apps = re.findall(r"android_app\s*\{([^}]*)\}", bp, re.S)
+    expected_modules = {
+        "SfWorkload": "AndroidManifest.xml",
+        "SfWorkloadGame": "AndroidManifestGame.xml",
+    }
+    modules = {}
+    for block in apps:
+        name = re.search(r'\bname\s*:\s*"([^"]+)"', block)
+        manifest = re.search(r'\bmanifest\s*:\s*"([^"]+)"', block)
+        if not name or not manifest:
+            fail("Android.bp: missing app name or manifest")
+        modules[name.group(1)] = manifest.group(1)
+    if len(apps) != 2 or modules != expected_modules:
+        fail(f"Android.bp: unexpected app modules {modules}")
+
     print(f"OK: {len(presets)} presets, render schema, AGSL, engine, forest, worker ownership, "
           "allowlists")
 

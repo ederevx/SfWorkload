@@ -1,4 +1,4 @@
-# OnePlusSfWorkload extended configuration schema
+# SfWorkload extended configuration schema
 
 The configuration remains the existing `config_json` instrumentation argument
 (`am instrument -w -r -e config_json '<json object>' ...`). The object is merged

@@ -1,5 +1,9 @@
 # Verification and handoff
 
+Module and APK names were later genericized from `OnePlusSfWorkload`/
+`OnePlusSfWorkloadGame` to `SfWorkload`/`SfWorkloadGame`; historical build
+sections below keep the module names that were built at the time.
+
 ## Actual build and static verification results (2026-12-17, build12 / forest3d-hq; supersedes build11)
 
 High-detail forest revision (commits `ae81084` through `51281e7`, code/build
@@ -209,7 +213,7 @@ remap with the installed APKs.
 This task builds **no ROM image and installs nothing on a device**. Validation
 in the build host is limited to:
 
-1. `m OnePlusSfWorkload OnePlusSfWorkloadGame` in the lineage-24.4.19 tree
+1. `m SfWorkload SfWorkloadGame` in the lineage-24.4.19 tree
    (compile/package/manifest/Soong validation).
 2. APK metadata inspection (`aapt2 dump badging` / `aapt dump xmltree`,
    `apksigner verify --print-certs` or equivalent) for package names, version,
@@ -265,9 +269,9 @@ Run these only on a test device; do not install globally on a daily driver.
 
 ```sh
 # Metadata
-aapt2 dump badging /home/ederevx/roms/lineage-24-4-19/out/target/product/dumpling/system_ext/app/OnePlusSfWorkload/OnePlusSfWorkload.apk
-aapt2 dump badging /home/ederevx/roms/lineage-24-4-19/out/target/product/dumpling/system_ext/app/OnePlusSfWorkloadGame/OnePlusSfWorkloadGame.apk
-unzip -l /home/ederevx/roms/lineage-24-4-19/out/target/product/dumpling/system_ext/app/OnePlusSfWorkload/OnePlusSfWorkload.apk
+aapt2 dump badging /home/ederevx/roms/lineage-24-4-19/out/target/product/dumpling/system_ext/app/SfWorkload/SfWorkload.apk
+aapt2 dump badging /home/ederevx/roms/lineage-24-4-19/out/target/product/dumpling/system_ext/app/SfWorkloadGame/SfWorkloadGame.apk
+unzip -l /home/ederevx/roms/lineage-24-4-19/out/target/product/dumpling/system_ext/app/SfWorkload/SfWorkload.apk
 
 # Quote config_json safely across host and device shells; use unique run_id values.
 config=$(jq -c . presets/sf-12-layer-alpha-0.5.json)

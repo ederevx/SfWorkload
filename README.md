@@ -1,7 +1,7 @@
-# OnePlusSfWorkload
+# SfWorkload
 
 A small Android instrumentation workload for measuring SurfaceFlinger, HWUI,
-and public `PerformanceHintManager` behavior on OnePlus/Qualcomm devices. It is
+and public `PerformanceHintManager` behavior on Android devices. It is
 used for local performance experiments; it does not request root or privileged
 permissions.
 
@@ -47,13 +47,20 @@ and error), with explicit unavailable values for irrelevant operations.
 
 ## Build
 
-Inside a LineageOS tree (the module directory is `adpf-workload-temp`):
+Place the module directory at `adpf-workload-temp` inside an Android or
+LineageOS source tree. Select a product providing the required current
+public Android SDK and build both application modules.
+
+The build-host configuration used for this revision is:
 
 ```sh
 source build/envsetup.sh
 lunch lineage_dumpling-cp2a-user
-m OnePlusSfWorkload OnePlusSfWorkloadGame -j32
+m SfWorkload SfWorkloadGame -j32
 ```
+
+For another compatible product, select its corresponding lunch target.
+The module names and Android package identities remain unchanged.
 
 Static checks:
 

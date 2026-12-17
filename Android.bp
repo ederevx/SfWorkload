@@ -4,7 +4,7 @@
  * SPDX-License-Identifier: MIT
  */
 android_app {
-    name: "OnePlusSfWorkload",
+    name: "SfWorkload",
     srcs: ["src/**/*.java"],
     manifest: "AndroidManifest.xml",
     sdk_version: "current",
@@ -16,7 +16,7 @@ android_app {
 // Same implementation and source tree; a distinct package identity and android:appCategory="game"
 // are the only differences. No shared UID: each APK is a separate ordinary application package.
 android_app {
-    name: "OnePlusSfWorkloadGame",
+    name: "SfWorkloadGame",
     srcs: ["src/**/*.java"],
     manifest: "AndroidManifestGame.xml",
     sdk_version: "current",
