@@ -129,20 +129,31 @@ workers). `target_duration_ms` is constant for the whole session and is passed t
   swaps, and only then completes the cycle/report. Presets: `app-gles3-medium`,
   `app-gles3-heavy`, `game-gles3-medium`, `game-gles3-heavy`.
   With `payload=forest_gles3`, the same worker-0 EGL/SurfaceView path renders a
-  genuine deterministic 3D forest: a heightfield terrain, instanced trees with
-  trunks and branches, instanced foliage canopy clusters, a procedural sky with
-  sun/clouds/haze and height fog, a shadow-map depth pass with hardware PCF,
-  metallic/roughness PBR lighting (GGX/Smith/Schlick, multi-iteration lighting),
-  jittered multi-pass color rendering alternating the two RGBA8 FBOs, and a
-  post pass (resolve, glow, vignette, gamma). Pass 0 is the shadow depth pass;
-  passes 1..N-1 are color passes; the post pass resolves the last two color
-  targets. `forest_gles3` requires `render_passes >= 2` and
-  `instance_count >= 4` trees; each frame performs exactly
-  `5*render_passes - 1` draw calls (3 shadow, 5 per color pass, 1 post) and
-  completes `instance_count * render_passes` instances. Instanced draws are
-  used for wood and foliage, in contrast with `engine_gles3`'s one draw per
-  instance. Presets: `app-forest-medium`, `app-forest-heavy`,
-  `game-forest-medium`, `game-forest-heavy`.
+  genuine deterministic 3D forest: a heightfield terrain (`mesh_grid` cells per
+  side; at the default grid 32: 1089 vertices, 6144 indices, 2048 triangles),
+  instanced trees with trunks and branches (289 vertices, 440 triangles at
+  `forest_branch_count=4`), instanced foliage canopy clusters with closed cores
+  and cross cards (330 vertices, 350 triangles at 4 branches), deterministic
+  procedural bark (128x256, 9 mip levels), ground (256x256, 9 levels) and
+  foliage (128x128, 8 levels; periodic 10x10 leaf lattice, cutout 0.48,
+  alpha-weighted mips, about 58% base coverage and 53% at 8x8) RGBA8 textures
+  sampled with `GL_LINEAR_MIPMAP_LINEAR`, a procedural sky with
+  sun/clouds/haze and height fog, a `GL_DEPTH_COMPONENT24` shadow-map depth pass
+  with polygon-offset bias and PCF, metallic/roughness PBR lighting
+  (GGX/Smith/Schlick, multi-iteration lighting), jittered multi-pass color
+  rendering alternating the two RGBA8 FBOs, and a post pass (resolve, glow,
+  vignette, gamma). Pass 0 is the shadow depth pass; passes 1..N-1 are color
+  passes; the post pass resolves the last two color targets. `forest_gles3`
+  requires `render_passes >= 2` and `instance_count >= 4` trees; each frame
+  performs exactly `5*render_passes - 1` draw calls (3 shadow, 5 per color pass,
+  1 post) and completes `instance_count * render_passes` instances. Instanced
+  draws are used for wood and foliage, in contrast with `engine_gles3`'s one
+  draw per instance. Presets: `app-forest-medium`, `app-forest-heavy`,
+  `game-forest-medium`, `game-forest-heavy`, plus the higher-detail
+  `app-forest-hq-750`, `app-forest-hq-800` and `app-forest-hq-875`
+  (`mesh_grid=32`, 32 instances, 4 branches, 512 px shadow map, 2 render passes,
+  1 shader iteration, 5 s warmup, 30 s measured, 1 repetition, differing in
+  `render_scale_permille`).
   With `payload=hwui_agsl`, the accelerated View caches a `RuntimeShader`, sets
   changing uniforms and performs `hwui_draw_ops` bounded repeated Canvas draws;
   a missing or uncompilable RuntimeShader is an explicit failure, never a

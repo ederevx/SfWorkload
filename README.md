@@ -17,9 +17,11 @@ permissions.
   EGL/GLES3 renderer owned by worker 0 with worker-generated instance data,
   depth-tested indexed draws, two reusable RGBA8 FBOs, and a final window pass.
   `payload=forest_gles3` adds a genuine 3D forest workload: heightfield terrain,
-  instanced trees with trunks/branches and foliage clusters, PBR-style
-  metallic/roughness lighting with a shadow-map depth pass, procedural sky and
-  fog, and multi-pass post-processing, with medium/heavy presets.
+  instanced trees with detailed trunks/branches and foliage clusters/cards,
+  deterministic procedural bark/ground/foliage textures with filtered mip
+  chains and alpha cutout, PBR-style metallic/roughness lighting with a
+  shadow-map depth pass and PCF, procedural sky and fog, and multi-pass
+  post-processing, with medium/heavy and `*-forest-hq-750/800/875` presets.
 
 `game` uses the separate `org.lineageos.sfworkload.game` package with
 `android:appCategory="game"`; the two APKs share the same DEX and assets and
@@ -54,6 +56,7 @@ Static checks:
 
 ```sh
 python3 tests/static_verify.py
+python3 tests/verify_forest_render.py --self-test
 ```
 
 ## Documentation

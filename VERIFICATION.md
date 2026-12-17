@@ -1,5 +1,85 @@
 # Verification and handoff
 
+## Actual build and static verification results (2026-12-17, build11 / forest3d-hq)
+
+High-detail forest revision (commits `ae81084` through `38c2b91`, source HEAD
+`38c2b912733614db1ead05d61bd9f89a914618b7`): heightfield/trunk/branch/foliage
+geometry refinement plus cluster cards, deterministic procedural bark/ground/
+foliage textures with manual alpha-weighted mip chains, filtered material
+sampling, revised shadow bias/PCF, and three higher-detail presets
+(`app-forest-hq-750`, `app-forest-hq-800`, `app-forest-hq-875` with
+`mesh_grid=32`, 32 instances, 4 branches, 512 px shadow map, 2 render passes,
+1 shader iteration, 5 s warmup, 30 s measured, 1 repetition, differing only in
+`render_scale_permille`). VersionCode 40 / versionName 20. No device execution
+was performed.
+
+Build command (successful, exit 0; log
+`/home/ederevx/roms/lineage-24-4-19/logs/build11.log`, sha256
+`754c3a52fa962ed31b2f67fbdda414e88c21b663d369b6e87717ecadf4e05549`):
+`cd /home/ederevx/roms/lineage-24-4-19 && source build/envsetup.sh && lunch lineage_dumpling-cp2a-user && m OnePlusSfWorkload OnePlusSfWorkloadGame -j32`
+
+Output APKs:
+
+- normal: `/home/ederevx/roms/lineage-24-4-19/out/target/product/dumpling/system_ext/app/OnePlusSfWorkload/OnePlusSfWorkload.apk`
+  - size 221476 bytes
+  - SHA-256 `39748c39b123c6166c4eec6a9d847eeb0d9048db34a2ac81b21996d86cabd88a`
+- game: `/home/ederevx/roms/lineage-24-4-19/out/target/product/dumpling/system_ext/app/OnePlusSfWorkloadGame/OnePlusSfWorkloadGame.apk`
+  - size 221476 bytes
+  - SHA-256 `b6f1e6b7fe11ff91c9d48d47883a018409ab6f7c1c32b5cea467bbf776ea553b`
+
+Verified via `aapt2 dump badging` / `dump xmltree`, `apksigner verify
+--print-certs`, and Python zip inspection (transcript
+`/home/ederevx/roms/lineage-24-4-19/logs/build11-verify.txt`):
+
+- packages `org.lineageos.sfworkload` and `org.lineageos.sfworkload.game`,
+  versionCode 40, versionName 20, no `uses-permission`, normal manifest has no
+  `appCategory`, game manifest has `android:appCategory=0` (`CATEGORY_GAME`),
+  hardware-accelerated Activity and instrumentation targets preserved.
+- Both V3.0-signed APKs share certificate SHA-256
+  `ae92b1f0ec7d317cf923b48c9965f0f580019e0605f55ddc65c33ac21460bf37`,
+  SHA-1 `14d6d51b55b1f74a4c7aae9a654d160938d5aab1`.
+- Each APK contains 4 entries; `assets/default-run.json` byte-matches the source
+  asset; `classes.dex` files are byte-identical, SHA-256
+  `b7b6bbc10978f7de188ea31d5cf0f89dc128144678b0f33d31e3d442cfd21d5e`.
+  DEX strings contain `forest_gles3`, `ForestRenderer`,
+  `glDrawElementsInstanced`, `glVertexAttribDivisor`, and `sampler2DShadow`,
+  and contain neither `glReadPixels` nor `glFinish`.
+
+Static and host verification (all in the build11 verify transcript):
+
+- `python3 -I tests/static_verify.py` → `OK: 32 presets, render schema, AGSL,
+  engine, forest, worker ownership, allowlists` (source and module copy).
+- `python3 -I tests/verify_forest_render.py --self-test` → `OK: forest render
+  verifier self-test (positives and negatives)`.
+- `tests/ForestMeshSmoke.java` → `OK: forest mesh/shader/texture smoke (60
+  meshes, 4 tree counts, 12 shader sources, 3 material textures)`.
+- All 12 GLSL ES 3.00 sources passed `glslangValidator` 11.0.0 validation.
+- Full host `javac` against `prebuilts/sdk/current/public/android.jar` compiled
+  all source files (35 classes) with no errors.
+- HQ geometry at `mesh_grid=32`, 4 branches, seed 1: terrain 1089 vertices /
+  6144 indices (2048 triangles), wood 289 vertices / 1320 indices (440
+  triangles), foliage 330 vertices / 1050 indices (350 triangles), total 2838
+  triangles. Determinism, seam, winding, card-attachment, spacing and
+  heightAt checks passed for 60 mesh configurations.
+- Deterministic material textures: bark 128x256 with 9 levels, ground 256x256
+  with 9 levels, foliage 128x128 with 8 levels and periodic 10x10 leaf lattice.
+  Foliage cutout coverage (`alpha >= 0.48`) is 0.5841 at base, 0.5833 at mip1,
+  0.5879 at mip2, 0.5781 at mip3 and 0.5313 at 8x8 mip4 (within the ±0.08
+  mip coverage bound).
+- Host reference texture contact sheets (bark/ground/foliage mip strips,
+  explicitly deterministic procedural material output, **not** device or GPU
+  screenshots) are at
+  `/home/ederevx/.tmp/adpf-workload-20261216/forest-hq-verify/references/`
+  (`texture-contact-sheet.png`, 332140 bytes, plus individual strips).
+- Matched-view visual comparison status: no baseline or revised device captures
+  were available, and the build host has Mesa EGL/GLES libraries but no
+  faithful headless harness for the Android renderer, so a matched-device
+  screenshot comparison was not performed. Geometry/texture/shader checks and
+  the reference contact sheets above are the host-side substitutes; on-device
+  capture remains required for visual comparison.
+- Full host/static results do not establish on-device rendering correctness or
+  performance.
+
 ## Actual build and static verification results (2026-12-17, build10 / forest3d-revise-20261217-1)
 
 Added the `forest_gles3` payload for `app`/`game` with bounded
