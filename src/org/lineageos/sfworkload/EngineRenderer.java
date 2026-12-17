@@ -89,9 +89,11 @@ final class EngineRenderer implements AutoCloseable {
     private final float[] mvp = new float[16];
     private final float[] quadData = {-1f, -1f, 1f, -1f, -1f, 1f, 1f, 1f};
     private final RenderResult renderResult = new RenderResult();
+    private final ForestRenderer forest;
 
     EngineRenderer(RunConfig config) {
         this.config = config;
+        this.forest = config.isForestGles() ? new ForestRenderer(config) : null;
     }
 
     void initialize(Surface targetSurface, int ownerTid) throws Exception {
@@ -169,33 +171,39 @@ final class EngineRenderer implements AutoCloseable {
             fboHeight = Math.max(1, (int) Math.round((double) displayHeight
                     * config.renderScalePermille() / 1000.0));
 
-            sceneProgram = linkProgram(EngineShaders.SCENE_VERTEX, EngineShaders.SCENE_FRAGMENT);
-            finalProgram = linkProgram(EngineShaders.FINAL_VERTEX, EngineShaders.FINAL_FRAGMENT);
-            sceneMvp = GLES30.glGetUniformLocation(sceneProgram, "uMvp");
-            sceneInstance = GLES30.glGetUniformLocation(sceneProgram, "uInstance");
-            sceneTime = GLES30.glGetUniformLocation(sceneProgram, "uTime");
-            sceneIterations = GLES30.glGetUniformLocation(sceneProgram, "uIterations");
-            sceneSequence = GLES30.glGetUniformLocation(sceneProgram, "uSequence");
-            sceneChecksum = GLES30.glGetUniformLocation(sceneProgram, "uChecksum");
-            finalTex = GLES30.glGetUniformLocation(finalProgram, "uTex");
-            finalTime = GLES30.glGetUniformLocation(finalProgram, "uTime");
-            finalChecksum = GLES30.glGetUniformLocation(finalProgram, "uChecksum");
-            requireUniform(sceneMvp, "uMvp");
-            requireUniform(sceneInstance, "uInstance");
-            requireUniform(sceneTime, "uTime");
-            requireUniform(sceneIterations, "uIterations");
-            requireUniform(sceneSequence, "uSequence");
-            requireUniform(sceneChecksum, "uChecksum");
-            requireUniform(finalTex, "uTex");
-            requireUniform(finalTime, "uTime");
-            requireUniform(finalChecksum, "uChecksum");
-            shaderCompileStatus = "ok";
+            if (forest != null) {
+                createFramebuffers();
+                forest.initialize(fboWidth, fboHeight, displayWidth, displayHeight);
+                shaderCompileStatus = "ok";
+            } else {
+                sceneProgram = linkProgram(EngineShaders.SCENE_VERTEX, EngineShaders.SCENE_FRAGMENT);
+                finalProgram = linkProgram(EngineShaders.FINAL_VERTEX, EngineShaders.FINAL_FRAGMENT);
+                sceneMvp = GLES30.glGetUniformLocation(sceneProgram, "uMvp");
+                sceneInstance = GLES30.glGetUniformLocation(sceneProgram, "uInstance");
+                sceneTime = GLES30.glGetUniformLocation(sceneProgram, "uTime");
+                sceneIterations = GLES30.glGetUniformLocation(sceneProgram, "uIterations");
+                sceneSequence = GLES30.glGetUniformLocation(sceneProgram, "uSequence");
+                sceneChecksum = GLES30.glGetUniformLocation(sceneProgram, "uChecksum");
+                finalTex = GLES30.glGetUniformLocation(finalProgram, "uTex");
+                finalTime = GLES30.glGetUniformLocation(finalProgram, "uTime");
+                finalChecksum = GLES30.glGetUniformLocation(finalProgram, "uChecksum");
+                requireUniform(sceneMvp, "uMvp");
+                requireUniform(sceneInstance, "uInstance");
+                requireUniform(sceneTime, "uTime");
+                requireUniform(sceneIterations, "uIterations");
+                requireUniform(sceneSequence, "uSequence");
+                requireUniform(sceneChecksum, "uChecksum");
+                requireUniform(finalTex, "uTex");
+                requireUniform(finalTime, "uTime");
+                requireUniform(finalChecksum, "uChecksum");
+                shaderCompileStatus = "ok";
 
-            mesh = EngineMesh.build(config.meshGrid());
-            instanceData = new float[config.instanceCount() * 4];
-            createMeshBuffers();
-            createQuadBuffer();
-            createFramebuffers();
+                mesh = EngineMesh.build(config.meshGrid());
+                instanceData = new float[config.instanceCount() * 4];
+                createMeshBuffers();
+                createQuadBuffer();
+                createFramebuffers();
+            }
             initialized = true;
         } catch (Exception e) {
             shaderCompileStatus = shaderCompileStatus.startsWith("error")
@@ -283,7 +291,7 @@ final class EngineRenderer implements AutoCloseable {
         checkGl("createFramebuffers");
     }
 
-    private static int linkProgram(String vertexSource, String fragmentSource) {
+    static int linkProgram(String vertexSource, String fragmentSource) {
         int vertex = compileShader(GLES30.GL_VERTEX_SHADER, vertexSource);
         int fragment = compileShader(GLES30.GL_FRAGMENT_SHADER, fragmentSource);
         int program = GLES30.glCreateProgram();
@@ -321,13 +329,13 @@ final class EngineRenderer implements AutoCloseable {
         return shader;
     }
 
-    private static void requireUniform(int location, String name) {
+    static void requireUniform(int location, String name) {
         if (location < 0) {
             throw new IllegalStateException("shader uniform missing or optimized out: " + name);
         }
     }
 
-    private static void checkGl(String step) {
+    static void checkGl(String step) {
         int error = GLES20.glGetError();
         if (error != GLES20.GL_NO_ERROR) {
             throw new IllegalStateException(step + " GL error 0x" + Integer.toHexString(error));
@@ -345,6 +353,12 @@ final class EngineRenderer implements AutoCloseable {
     /** Fills this worker's deterministic slice of the preallocated instance transform array. */
     void fillInstanceSlice(int workerIndex, int workerCount, long sequence, long seed,
             long checksum) {
+        if (forest != null) {
+            if (workerCount > 0) {
+                forest.fillInstanceSlice(workerIndex, workerCount, sequence);
+            }
+            return;
+        }
         float[] data = instanceData;
         if (data == null || workerCount <= 0) {
             return;
@@ -394,6 +408,9 @@ final class EngineRenderer implements AutoCloseable {
             return result;
         }
         try {
+            if (forest != null) {
+                forest.renderFrame(result, frameIndex, checksum, fbo, tex);
+            } else {
             int passes = Math.max(1, config.renderPasses());
             float aspect = (float) fboWidth / Math.max(1, fboHeight);
             for (int pass = 0; pass < passes; pass++) {
@@ -445,6 +462,7 @@ final class EngineRenderer implements AutoCloseable {
             GLES30.glBindVertexArray(quadVao);
             GLES30.glDrawArrays(GLES30.GL_TRIANGLE_STRIP, 0, 4);
             result.drawCalls++;
+            }
             result.drawEndNs = SystemClock.uptimeNanos();
             checkGl("final pass");
             result.swapStartNs = SystemClock.uptimeNanos();
@@ -477,7 +495,7 @@ final class EngineRenderer implements AutoCloseable {
     }
 
     String shaderHashes() {
-        return EngineShaders.hashes();
+        return forest != null ? ForestShaders.hashes() : EngineShaders.hashes();
     }
 
     String shaderCompileStatus() {
@@ -537,6 +555,9 @@ final class EngineRenderer implements AutoCloseable {
     }
 
     private void releaseGl() {
+        if (forest != null) {
+            forest.releaseGl();
+        }
         if (sceneProgram != 0) {
             GLES30.glDeleteProgram(sceneProgram);
             sceneProgram = 0;
