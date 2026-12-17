@@ -1,7 +1,7 @@
 /*
- * Copyright (C) 2026 The LineageOS Project
+ * Copyright (c) 2026 Edrick Sinsuan
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: MIT
  */
 package org.lineageos.sfworkload;
 
