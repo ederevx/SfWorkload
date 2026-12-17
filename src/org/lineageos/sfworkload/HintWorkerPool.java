@@ -238,7 +238,7 @@ final class HintWorkerPool {
         this.context = context;
         this.config = config;
         this.surface = surface;
-        this.engine = config.isEngineGles() ? new EngineRenderer(config) : null;
+        this.engine = config.isEnginePayload() ? new EngineRenderer(config) : null;
         this.workerCount = config.workerCount();
         this.workers = new WorkerThread[workerCount];
         this.ready = new CountDownLatch(workerCount);

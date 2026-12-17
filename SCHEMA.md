@@ -33,7 +33,7 @@ The asset itself carries the existing defaults shown below.
 | `schema_version` | int | exactly 1 | required |
 | `run_id` | string/null | `[A-Za-z0-9._-]{1,...}`, fits evidence filename bound | generated `run-<uuid>` |
 | `mode` | string | `sf`, `hwui`, `app`, `game` | `sf` |
-| `payload` | string | mode-dependent: `sf` allows `legacy`/`sf_composite`; `hwui` allows `legacy`/`hwui_agsl`; `app`/`game` allow `legacy`/`engine_gles3` | `legacy` |
+| `payload` | string | mode-dependent: `sf` allows `legacy`/`sf_composite`; `hwui` allows `legacy`/`hwui_agsl`; `app`/`game` allow `legacy`/`engine_gles3`/`forest_gles3` | `legacy` |
 | `coverage_permille` | int | 100..1000 | `1000` |
 | `mesh_grid` | int | 4..128 | `32` |
 | `instance_count` | int | 1..256 | `16` |
@@ -41,6 +41,8 @@ The asset itself carries the existing defaults shown below.
 | `render_passes` | int | 1..8 | `1` |
 | `render_scale_permille` | int | 250..1000 | `1000` |
 | `animate_transform` | boolean | true/false | `false` |
+| `forest_branch_count` | int | 2..8 (`forest_gles3` only; must be 4 otherwise) | `4` |
+| `forest_shadow_map_px` | int | 256..2048, power of two (`forest_gles3` only; must be 1024 otherwise) | `1024` |
 | `seed` | int | 0..2147483647 | `1` |
 | `work_units` | int | 1..10000000 | `20000` |
 | `target_duration_ms` | int | 1..1000 | `16` |
@@ -126,6 +128,21 @@ workers). `target_duration_ms` is constant for the whole session and is passed t
   `shader_iterations` and `render_passes` alternating two RGBA8 FBO textures,
   swaps, and only then completes the cycle/report. Presets: `app-gles3-medium`,
   `app-gles3-heavy`, `game-gles3-medium`, `game-gles3-heavy`.
+  With `payload=forest_gles3`, the same worker-0 EGL/SurfaceView path renders a
+  genuine deterministic 3D forest: a heightfield terrain, instanced trees with
+  trunks and branches, instanced foliage canopy clusters, a procedural sky with
+  sun/clouds/haze and height fog, a shadow-map depth pass with hardware PCF,
+  metallic/roughness PBR lighting (GGX/Smith/Schlick, multi-iteration lighting),
+  jittered multi-pass color rendering alternating the two RGBA8 FBOs, and a
+  post pass (resolve, glow, vignette, gamma). Pass 0 is the shadow depth pass;
+  passes 1..N-1 are color passes; the post pass resolves the last two color
+  targets. `forest_gles3` requires `render_passes >= 2` and
+  `instance_count >= 4` trees; each frame performs exactly
+  `5*render_passes - 1` draw calls (3 shadow, 5 per color pass, 1 post) and
+  completes `instance_count * render_passes` instances. Instanced draws are
+  used for wood and foliage, in contrast with `engine_gles3`'s one draw per
+  instance. Presets: `app-forest-medium`, `app-forest-heavy`,
+  `game-forest-medium`, `game-forest-heavy`.
   With `payload=hwui_agsl`, the accelerated View caches a `RuntimeShader`, sets
   changing uniforms and performs `hwui_draw_ops` bounded repeated Canvas draws;
   a missing or uncompilable RuntimeShader is an explicit failure, never a
@@ -158,10 +175,11 @@ Written under the app's external files directory `sfworkload/`:
   `report_attempted`, report sequence/start/end/outcome/error, completed work
   units, result checksum and error. Every completed or failed cycle gets a row.
 - `sfworkload-<runid>-r<rep>-render.csv` (new payloads: `sf_composite`,
-  `hwui_agsl`, `engine_gles3`): header `sequence,phase,measured,payload,`
-  `producer_tid,surface_generation,render_start_ns,geometry_end_ns,draw_end_ns,`
-  `swap_start_ns,swap_end_ns,draw_calls,passes,completed_instances,checksum,`
-  `success,error`. One outcome per applicable callback; the row is recorded with
+  `hwui_agsl`, `engine_gles3`, `forest_gles3`): header
+  `sequence,phase,measured,payload,producer_tid,surface_generation,render_start_ns,`
+  `geometry_end_ns,draw_end_ns,swap_start_ns,swap_end_ns,draw_calls,passes,`
+  `completed_instances,checksum,success,error`. One outcome per applicable
+  callback; the row is recorded with
   `success=1` only after the required operation completed (engine requires a
   successful swap; `hwui_agsl` requires the Canvas draw; `sf_composite` requires
   the transaction apply). Irrelevant operations use explicit unavailable values
@@ -169,8 +187,13 @@ Written under the app's external files directory `sfworkload/`:
   path and SHA-256 are reported in the repetition evidence bundle and included
   in the campaign record/digest. Campaign summary also records payload,
   `layer_count`, `resolved_coverage_permille`, EGL vendor/renderer/API version,
-  shader hashes, actual display/FBO dimensions for the engine payload, and
-  `agsl_shader_hash` for the AGSL payload.
+  shader hashes, actual display/FBO dimensions for the engine payload,
+  `agsl_shader_hash` for the AGSL payload, and for `forest_gles3` the
+  `forest_tree_count`, `forest_branch_count`, `forest_canopy_clusters`,
+  `forest_shadow_map_px`, `forest_terrain_vertices`, `forest_terrain_indices`,
+  `forest_wood_vertices`, `forest_wood_indices`, `forest_foliage_vertices`,
+  `forest_foliage_indices`, and `forest_draw_calls_per_frame` numeric summary
+  keys.
 
 Buffers are in memory and flushed after the measured interval on the evidence
 executor. `logcat`/Trace markers use `SFWorkload:Warmup` and

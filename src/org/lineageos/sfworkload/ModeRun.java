@@ -220,6 +220,23 @@ final class ModeRun implements Choreographer.VsyncCallback {
         evidence.putSummaryLong("render_passes", config.renderPasses());
         evidence.putSummaryLong("render_scale_permille", config.renderScalePermille());
         evidence.putSummaryBoolean("animate_transform", config.animateTransform());
+        if (config.isForestGles()) {
+            int b = config.forestBranchCount();
+            int g = config.meshGrid();
+            int n = config.instanceCount();
+            evidence.putSummaryLong("forest_tree_count", n);
+            evidence.putSummaryLong("forest_branch_count", b);
+            evidence.putSummaryLong("forest_canopy_clusters", b + 1);
+            evidence.putSummaryLong("forest_shadow_map_px", config.forestShadowMapPx());
+            evidence.putSummaryLong("forest_terrain_vertices", ForestMesh.terrainVertexCount(g));
+            evidence.putSummaryLong("forest_terrain_indices", ForestMesh.terrainIndexCount(g));
+            evidence.putSummaryLong("forest_wood_vertices", ForestMesh.woodVertexCount(b));
+            evidence.putSummaryLong("forest_wood_indices", ForestMesh.woodIndexCount(b));
+            evidence.putSummaryLong("forest_foliage_vertices", ForestMesh.foliageVertexCount(b));
+            evidence.putSummaryLong("forest_foliage_indices", ForestMesh.foliageIndexCount(b));
+            evidence.putSummaryLong("forest_draw_calls_per_frame",
+                    RunConfig.forestDrawCallsPerFrame(config.renderPasses()));
+        }
         evidence.putSummaryLong("layer_count", config.layerCount());
         evidence.putSummaryString("config_hash", config.configHash());
         evidence.putSummaryString("run_id", config.nameRunId());
@@ -232,7 +249,7 @@ final class ModeRun implements Choreographer.VsyncCallback {
 
         if (RunConfig.MODE_APP.equals(config.mode()) || RunConfig.MODE_GAME.equals(config.mode())) {
             pool = new HintWorkerPool(activity, config,
-                    config.isEngineGles() ? activity.engineSurface() : null);
+                    config.isEnginePayload() ? activity.engineSurface() : null);
             try {
                 pool.start();
             } catch (HintWorkerPool.SessionException e) {
@@ -488,7 +505,7 @@ final class ModeRun implements Choreographer.VsyncCallback {
                     }
                     ledger.recordFailure("session", cycle.error, System.nanoTime());
                 }
-                if (config.isEngineGles()) {
+                if (config.isEnginePayload()) {
                     row.geometryEndNs = cycle.geometryEndNs;
                     row.renderStartNs = cycle.renderStartNs;
                     row.swapStartNs = cycle.swapStartNs;
@@ -750,7 +767,7 @@ final class ModeRun implements Choreographer.VsyncCallback {
         long checksum = row.resultChecksum;
         boolean success = false;
         String error = row.error;
-        if (config.isEngineGles()) {
+        if (config.isEnginePayload()) {
             success = row.error == null && row.renderSuccess && row.renderSwapped;
             if (!success && error == null) {
                 error = "engine render/swap did not complete";
@@ -918,7 +935,7 @@ final class ModeRun implements Choreographer.VsyncCallback {
         evidence.putSummaryLong("session_completed_work_units", sessionCompletedWorkUnits);
         evidence.putSummaryLong("session_target_duration_ns", sessionTargetNanos);
         evidence.putSummaryLong("session_preferred_update_rate_ns", sessionPreferredRateNanos);
-        if (config.isEngineGles() && pool != null) {
+        if (config.isEnginePayload() && pool != null) {
             String compileStatus = pool.engineShaderCompileStatus();
             evidence.putSummaryString("egl_vendor", pool.engineEglVendor());
             evidence.putSummaryString("egl_renderer", pool.engineEglRenderer());
@@ -979,7 +996,7 @@ final class ModeRun implements Choreographer.VsyncCallback {
             }
             boolean drawn = row.drawStartNs > 0L && row.drawEndNs >= row.drawStartNs
                     && row.renderedSequence == row.sequence;
-            if (config.isEngineGles()) {
+            if (config.isEnginePayload()) {
                 drawn = drawn && row.renderSuccess && row.renderSwapped
                         && row.geometryEndNs > 0L
                         && row.geometryEndNs <= row.renderStartNs
@@ -990,6 +1007,13 @@ final class ModeRun implements Choreographer.VsyncCallback {
                         && row.drawCalls >= row.renderPasses + 1
                         && row.completedInstances
                                 >= config.instanceCount() * config.renderPasses();
+                if (config.isForestGles()) {
+                    drawn = drawn
+                            && row.drawCalls == RunConfig.forestDrawCallsPerFrame(
+                                    config.renderPasses())
+                            && row.completedInstances
+                                    == config.instanceCount() * config.renderPasses();
+                }
             }
             boolean checksumOk = hwui || row.renderedChecksum == row.resultChecksum;
             if (hwui) {

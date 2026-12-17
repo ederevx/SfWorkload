@@ -85,7 +85,7 @@ public final class WorkloadActivity extends Activity
         String requestedPayload = getIntent() == null ? null
                 : getIntent().getStringExtra(EXTRA_PAYLOAD);
         if (RunConfig.MODE_SF.equals(mode)
-                || RunConfig.PAYLOAD_ENGINE_GLES3.equals(requestedPayload)) {
+                || RunConfig.isEnginePayloadName(requestedPayload)) {
             surfaceView = new SurfaceView(this);
             surfaceView.setKeepScreenOn(true);
             surfaceView.getHolder().addCallback(this);
@@ -398,7 +398,7 @@ public final class WorkloadActivity extends Activity
         long rowBudget = (long) config.maxCallbacks() * 4L + 128L;
         int modeRows = (int) Math.min(rowBudget, Integer.MAX_VALUE - 16L);
         modeEvidence = new ModeEvidence(modeRows);
-        ModeWorkloadView modeViewForRun = config.isEngineGles() ? null : modeView;
+        ModeWorkloadView modeViewForRun = config.isEnginePayload() ? null : modeView;
         if (modeViewForRun != null) {
             modeViewForRun.configure(config);
         }
@@ -558,7 +558,7 @@ public final class WorkloadActivity extends Activity
             return "configuration has no layers";
         }
         String required = checkRequired(config, display,
-                RunConfig.MODE_SF.equals(config.mode()) || config.isEngineGles());
+                RunConfig.MODE_SF.equals(config.mode()) || config.isEnginePayload());
         if (required != null) {
             return required;
         }
@@ -566,7 +566,7 @@ public final class WorkloadActivity extends Activity
             Rect frame = surfaceView.getHolder().getSurfaceFrame();
             return config.boundsViolation(frame.width(), frame.height());
         }
-        if (config.isEngineGles()) {
+        if (config.isEnginePayload()) {
             SurfaceView view = surfaceView;
             if (view == null) {
                 return "the engine SurfaceView is not created";
