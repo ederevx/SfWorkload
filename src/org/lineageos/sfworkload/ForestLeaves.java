@@ -5,6 +5,8 @@
  */
 package org.lineageos.sfworkload;
 
+import java.util.function.BooleanSupplier;
+
 /**
  * Deterministic falling-leaf simulation for the leaf-enabled forest_gles3 payload. Uses only
  * primitive arrays and StrictMath so it can be smoke-tested on the host. Each particle owns its
@@ -19,6 +21,7 @@ final class ForestLeaves {
     private static final float TWO_PI = 6.2831853f;
     private static final float CANOPY_RADIUS_RATIO = 0.34f;
     private static final float CANOPY_Y_RATIO = 0.85f;
+    private static final int LEAF_BLOCK_SIZE = 256;
 
     private final int count;
     private final int substeps;
@@ -26,6 +29,8 @@ final class ForestLeaves {
     private final ForestMesh mesh;
     private final int treeCount;
     private final float dt;
+    private final float terrainCell;
+    private final int terrainSide;
     private final float[] heights;
     private final float[] treeData;
 
@@ -61,9 +66,10 @@ final class ForestLeaves {
         this.mesh = mesh;
         this.treeCount = treeCount;
         this.dt = 1.0f / (SIMULATION_HZ * substeps);
+        this.terrainCell = 2f * ForestMesh.TERRAIN_HALF_EXTENT / mesh.grid;
+        this.terrainSide = mesh.grid + 1;
 
-        int side = mesh.grid + 1;
-        heights = new float[side * side];
+        heights = new float[terrainSide * terrainSide];
         for (int i = 0; i < heights.length; i++) {
             heights[i] = mesh.terrainVertices.get(i * ForestMesh.TERRAIN_FLOATS + 1);
         }
@@ -95,6 +101,11 @@ final class ForestLeaves {
      * configurations; an empty slice returns zero so worker checksums stay unchanged.
      */
     long stepSlice(int workerIndex, int workerCount, long sequence) {
+        return stepSlice(workerIndex, workerCount, sequence, null);
+    }
+
+    long stepSlice(int workerIndex, int workerCount, long sequence,
+            BooleanSupplier cancelled) {
         if (workerCount <= 0 || workerIndex < 0 || workerIndex >= workerCount) {
             return 0L;
         }
@@ -103,13 +114,24 @@ final class ForestLeaves {
         if (first >= end) {
             return 0L;
         }
+        long firstTick = (sequence - 1L) * substeps;
+        for (int s = 0; s < substeps; s++) {
+            float time = (firstTick + s) * dt;
+            for (int block = first; block < end; block += LEAF_BLOCK_SIZE) {
+                if (cancelled != null && cancelled.getAsBoolean()) {
+                    return 0L;
+                }
+                int blockEnd = Math.min(end, block + LEAF_BLOCK_SIZE);
+                for (int i = block; i < blockEnd; i++) {
+                    integrate(i, time, dt);
+                }
+            }
+        }
+        if (cancelled != null && cancelled.getAsBoolean()) {
+            return 0L;
+        }
         long hash = 0x9E3779B97F4A7C15L;
         for (int i = first; i < end; i++) {
-            for (int s = 0; s < substeps; s++) {
-                long tick = (sequence - 1L) * substeps + s;
-                float time = tick * dt;
-                integrate(i, time, dt);
-            }
             pack(i);
             long position = ((long) Float.floatToIntBits(x[i]) << 32)
                     | (Float.floatToIntBits(y[i]) & 0xffffffffL);
@@ -183,9 +205,8 @@ final class ForestLeaves {
      * ForestMesh.buildTerrain rather than re-evaluating the multi-octave noise.
      */
     float terrainHeight(float wx, float wz) {
-        float cell = 2f * ForestMesh.TERRAIN_HALF_EXTENT / mesh.grid;
-        float u = (wx + ForestMesh.TERRAIN_HALF_EXTENT) / cell;
-        float v = (wz + ForestMesh.TERRAIN_HALF_EXTENT) / cell;
+        float u = (wx + ForestMesh.TERRAIN_HALF_EXTENT) / terrainCell;
+        float v = (wz + ForestMesh.TERRAIN_HALF_EXTENT) / terrainCell;
         int ix = (int) StrictMath.floor(u);
         int iz = (int) StrictMath.floor(v);
         if (ix < 0) {
@@ -200,11 +221,10 @@ final class ForestLeaves {
         }
         float fu = clamp01(u - ix);
         float fv = clamp01(v - iz);
-        int side = mesh.grid + 1;
-        float a = heights[iz * side + ix];
-        float b = heights[iz * side + ix + 1];
-        float c = heights[(iz + 1) * side + ix];
-        float d = heights[(iz + 1) * side + ix + 1];
+        float a = heights[iz * terrainSide + ix];
+        float b = heights[iz * terrainSide + ix + 1];
+        float c = heights[(iz + 1) * terrainSide + ix];
+        float d = heights[(iz + 1) * terrainSide + ix + 1];
         if (fu + fv <= 1f) {
             return a + fu * (b - a) + fv * (c - a);
         }
@@ -251,8 +271,6 @@ final class ForestLeaves {
         instanceData[o + 3] = size[i];
         instanceData[o + 4] = a;
         instanceData[o + 5] = 1.35f * (float) StrictMath.sin(a + p);
-        instanceData[o + 6] = 0.5f + 0.5f * (float) StrictMath.sin(p * 1.3f + 0.5f);
-        instanceData[o + 7] = (float) ((int) ((p / TWO_PI) * 100f) % 100);
     }
 
     private void spawn(int i, boolean initial) {
@@ -298,6 +316,9 @@ final class ForestLeaves {
         spin[i] = (unit(g) * 2f - 1f) * 2.2f;
         phase[i] = unit(h) * TWO_PI;
         size[i] = 0.09f + 0.11f * unit(k);
+        int o = i * INSTANCE_FLOATS;
+        instanceData[o + 6] = 0.5f + 0.5f * (float) StrictMath.sin(phase[i] * 1.3f + 0.5f);
+        instanceData[o + 7] = (float) ((int) ((phase[i] / TWO_PI) * 100f) % 100);
     }
 
     private static float unit(long value) {

@@ -19,6 +19,7 @@ import android.view.Surface;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.FloatBuffer;
+import java.util.function.BooleanSupplier;
 
 /**
  * EGL/GLES3 renderer owned by persistent worker 0 for the engine_gles3 payload.
@@ -352,10 +353,10 @@ final class EngineRenderer implements AutoCloseable {
 
     /** Fills this worker's deterministic slice of the preallocated instance transform array. */
     long fillInstanceSlice(int workerIndex, int workerCount, long sequence, long seed,
-            long checksum) {
+            long checksum, BooleanSupplier cancelled) {
         if (forest != null) {
             if (workerCount > 0) {
-                return forest.fillInstanceSlice(workerIndex, workerCount, sequence);
+                return forest.fillInstanceSlice(workerIndex, workerCount, sequence, cancelled);
             }
             return 0L;
         }

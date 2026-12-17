@@ -634,9 +634,30 @@ final class HintWorkerPool {
             cycle.completedUnits.incrementAndGet(index);
         }
         if (engine != null) {
+            if (cycle.state.get() == STATE_CANCELLED) {
+                cycle.errors.compareAndSet(index, null,
+                        "cancelled before completing assigned work");
+                return;
+            }
+            if (SystemClock.uptimeNanos() >= cycle.deadlineNs) {
+                cycle.errors.compareAndSet(index, null,
+                        "deadline exceeded before completing assigned work");
+                return;
+            }
             long geometryChecksum = mix64(cycle.seed ^ (cycle.sequence * 0xD1B54A32D192ED03L));
             long leafChecksum = engine.fillInstanceSlice(index, workerCount, cycle.sequence,
-                    cycle.seed, geometryChecksum);
+                    cycle.seed, geometryChecksum, () -> cycle.state.get() == STATE_CANCELLED
+                            || SystemClock.uptimeNanos() >= cycle.deadlineNs);
+            if (cycle.state.get() == STATE_CANCELLED) {
+                cycle.errors.compareAndSet(index, null,
+                        "cancelled during leaf simulation");
+                return;
+            }
+            if (SystemClock.uptimeNanos() >= cycle.deadlineNs) {
+                cycle.errors.compareAndSet(index, null,
+                        "deadline exceeded during leaf simulation");
+                return;
+            }
             if (leafChecksum != 0L) {
                 cycle.checksums.set(index, mix64(cycle.checksums.get(index) ^ leafChecksum));
             }

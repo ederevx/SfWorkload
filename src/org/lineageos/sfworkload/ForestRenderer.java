@@ -12,6 +12,7 @@ import android.opengl.Matrix;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.FloatBuffer;
+import java.util.function.BooleanSupplier;
 
 /**
  * GLES3 forest renderer for the forest_gles3 payload. Created on worker 0 and called only from
@@ -486,7 +487,8 @@ final class ForestRenderer {
         return new float[] {x / len, y / len, z / len};
     }
 
-    long fillInstanceSlice(int workerIndex, int workerCount, long sequence) {
+    long fillInstanceSlice(int workerIndex, int workerCount, long sequence,
+            BooleanSupplier cancelled) {
         int n = config.instanceCount();
         if (workerCount <= 0) {
             return 0L;
@@ -495,7 +497,7 @@ final class ForestRenderer {
             ForestMesh.fillTree(instanceData, i, n, config.seed(), sequence);
         }
         if (leaves != null) {
-            return leaves.stepSlice(workerIndex, workerCount, sequence);
+            return leaves.stepSlice(workerIndex, workerCount, sequence, cancelled);
         }
         return 0L;
     }
