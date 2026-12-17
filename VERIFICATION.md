@@ -1,35 +1,45 @@
 # Verification and handoff
 
-## Actual build and static verification results (2026-12-17, build11 / forest3d-hq)
+## Actual build and static verification results (2026-12-17, build12 / forest3d-hq; supersedes build11)
 
-High-detail forest revision (commits `ae81084` through `38c2b91`, source HEAD
-`38c2b912733614db1ead05d61bd9f89a914618b7`): heightfield/trunk/branch/foliage
+High-detail forest revision (commits `ae81084` through `51281e7`, code/build
+HEAD `51281e7166427f049415e98981ef64fcf8efb4f6`; the verification documentation
+update is a later docs-only commit): heightfield/trunk/branch/foliage
 geometry refinement plus cluster cards, deterministic procedural bark/ground/
 foliage textures with manual alpha-weighted mip chains, filtered material
-sampling, revised shadow bias/PCF, and three higher-detail presets
+sampling, revised shadow bias/PCF, fast single-iteration lighting path with
+PBR retained for higher iterations, and three higher-detail APP-only presets
 (`app-forest-hq-750`, `app-forest-hq-800`, `app-forest-hq-875` with
 `mesh_grid=32`, 32 instances, 4 branches, 512 px shadow map, 2 render passes,
 1 shader iteration, 5 s warmup, 30 s measured, 1 repetition, differing only in
 `render_scale_permille`). VersionCode 40 / versionName 20. No device execution
 was performed.
 
-Build command (successful, exit 0; log
-`/home/ederevx/roms/lineage-24-4-19/logs/build11.log`, sha256
-`754c3a52fa962ed31b2f67fbdda414e88c21b663d369b6e87717ecadf4e05549`):
+The audit-corrected build fixes foliage mipmap RGB accumulation to be
+alpha-weighted (the earlier build11 unweighted accumulation saturated mip RGB
+toward white), adds mip color/extrema regression coverage, permits
+zero-duration swaps and restricts ledger reconciliation to frame rows in the
+render verifier, corrects the forest documentation, and adds MIT SPDX headers
+to the Python tests. Build11 and its APKs/reference images are superseded by
+build12.
+
+Build command (successful, exit 0, 02:12; log
+`/home/ederevx/roms/lineage-24-4-19/logs/build12.log`, sha256
+`0307503a6753ad4b4771dc890093f5e6f198259cb61ba761d666f28f373ea039`):
 `cd /home/ederevx/roms/lineage-24-4-19 && source build/envsetup.sh && lunch lineage_dumpling-cp2a-user && m OnePlusSfWorkload OnePlusSfWorkloadGame -j32`
 
 Output APKs:
 
 - normal: `/home/ederevx/roms/lineage-24-4-19/out/target/product/dumpling/system_ext/app/OnePlusSfWorkload/OnePlusSfWorkload.apk`
   - size 221476 bytes
-  - SHA-256 `39748c39b123c6166c4eec6a9d847eeb0d9048db34a2ac81b21996d86cabd88a`
+  - SHA-256 `1c93295bcc6280c5735afe233f91f95d150c87e02513e9105ac8104498392f70`
 - game: `/home/ederevx/roms/lineage-24-4-19/out/target/product/dumpling/system_ext/app/OnePlusSfWorkloadGame/OnePlusSfWorkloadGame.apk`
   - size 221476 bytes
-  - SHA-256 `b6f1e6b7fe11ff91c9d48d47883a018409ab6f7c1c32b5cea467bbf776ea553b`
+  - SHA-256 `bef87de7800e9afb3b3293d59849ed96f01907dfeda810cacd7750de068173f9`
 
 Verified via `aapt2 dump badging` / `dump xmltree`, `apksigner verify
 --print-certs`, and Python zip inspection (transcript
-`/home/ederevx/roms/lineage-24-4-19/logs/build11-verify.txt`):
+`/home/ederevx/roms/lineage-24-4-19/logs/build12-verify.txt`):
 
 - packages `org.lineageos.sfworkload` and `org.lineageos.sfworkload.game`,
   versionCode 40, versionName 20, no `uses-permission`, normal manifest has no
@@ -39,20 +49,23 @@ Verified via `aapt2 dump badging` / `dump xmltree`, `apksigner verify
   `ae92b1f0ec7d317cf923b48c9965f0f580019e0605f55ddc65c33ac21460bf37`,
   SHA-1 `14d6d51b55b1f74a4c7aae9a654d160938d5aab1`.
 - Each APK contains 4 entries; `assets/default-run.json` byte-matches the source
-  asset; `classes.dex` files are byte-identical, SHA-256
-  `b7b6bbc10978f7de188ea31d5cf0f89dc128144678b0f33d31e3d442cfd21d5e`.
+  asset; `classes.dex` files are byte-identical, 214056 bytes, SHA-256
+  `41ba3b92007665513f85c468f3efcae57a21e1dd5f5c093923dab0ae2e72abca`.
   DEX strings contain `forest_gles3`, `ForestRenderer`,
   `glDrawElementsInstanced`, `glVertexAttribDivisor`, and `sampler2DShadow`,
   and contain neither `glReadPixels` nor `glFinish`.
 
-Static and host verification (all in the build11 verify transcript):
+Static and host verification (all in the build12 verify transcript):
 
 - `python3 -I tests/static_verify.py` → `OK: 32 presets, render schema, AGSL,
   engine, forest, worker ownership, allowlists` (source and module copy).
 - `python3 -I tests/verify_forest_render.py --self-test` → `OK: forest render
-  verifier self-test (positives and negatives)`.
+  verifier self-test (positives and negatives)`, including equal-timestamp swap
+  success and frame-only ledger reconciliation.
 - `tests/ForestMeshSmoke.java` → `OK: forest mesh/shader/texture smoke (60
-  meshes, 4 tree counts, 12 shader sources, 3 material textures)`.
+  meshes, 4 tree counts, 12 shader sources, 3 material textures)`, including
+  independent mip1 alpha-weighted RGB reconstruction (one-byte tolerance),
+  zero-alpha fallback and base-channel extrema checks across every mip.
 - All 12 GLSL ES 3.00 sources passed `glslangValidator` 11.0.0 validation.
 - Full host `javac` against `prebuilts/sdk/current/public/android.jar` compiled
   all source files (35 classes) with no errors.
@@ -65,12 +78,15 @@ Static and host verification (all in the build11 verify transcript):
   with 9 levels, foliage 128x128 with 8 levels and periodic 10x10 leaf lattice.
   Foliage cutout coverage (`alpha >= 0.48`) is 0.5841 at base, 0.5833 at mip1,
   0.5879 at mip2, 0.5781 at mip3 and 0.5313 at 8x8 mip4 (within the ±0.08
-  mip coverage bound).
+  mip coverage bound). Foliage alpha-weighted mean RGB is (26.5, 55.6, 12.9) at
+  base, (25.9, 55.1, 12.6) at mip1 and (25.1, 54.4, 12.2) at mip2, with 0 white
+  pixels at each level (the corrected filtering removes the earlier saturation).
 - Host reference texture contact sheets (bark/ground/foliage mip strips,
   explicitly deterministic procedural material output, **not** device or GPU
   screenshots) are at
   `/home/ederevx/.tmp/adpf-workload-20261216/forest-hq-verify/references/`
-  (`texture-contact-sheet.png`, 332140 bytes, plus individual strips).
+  (`texture-contact-sheet.png`, 303542 bytes, plus individual strips:
+  bark 64786, ground 175756, foliage 59520 bytes), regenerated from build12.
 - Matched-view visual comparison status: no baseline or revised device captures
   were available, and the build host has Mesa EGL/GLES libraries but no
   faithful headless harness for the Android renderer, so a matched-device
