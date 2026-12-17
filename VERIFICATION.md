@@ -7,7 +7,7 @@ repository was also renamed from `ederevx/OnePlusSfWorkload` to
 `ederevx/SfWorkload` (remote `git@github.com:ederevx/SfWorkload.git`) with
 its commit history unchanged.
 
-## Actual build, static and host verification results (2026-12-17, build14 / forest3d-hq2)
+## Actual build, static and host verification results (2026-12-17, build15 / forest3d-hq2)
 
 The genericization commit `afb0f882f5006f19beaafae4bd01f41d245d1826` renames the
 app modules and documented targets to `SfWorkload`/`SfWorkloadGame` and keeps
@@ -16,16 +16,20 @@ falling-leaf implementation commit `b6f28afdaa4a4f0a68033dbf2f02ddf2a22e7033`
 (tree `063f4c5db3d3564487eeeb14b66e80e4f69a86c8`) and the audit-corrective
 commits `98365a163a2d717dc257675820570c1b7efb97b5`,
 `9767471f24b010eb10c3cc1fff0e623b0ace2192`,
-`c6d5af744b6d2c7133747695199ee468102dc7e5` and
-`178b92d654c0b7632e353a435360cafc0762f151`. The code/build HEAD for build14 is
-`178b92d654c0b7632e353a435360cafc0762f151` (tree
-`90c02577a442603399c94408d75ecfc8647e6e18`); a later documentation-only
+`c6d5af744b6d2c7133747695199ee468102dc7e5`,
+`178b92d654c0b7632e353a435360cafc0762f151` and
+`f89a0c7d0498d6a1c739b4cba08b98c7e2cb19dd`. The code/build HEAD for build15 is
+`f89a0c7d0498d6a1c739b4cba08b98c7e2cb19dd` (tree
+`dc8d6f6a1edab649658d33962fce10d65c7b8f55`); a later documentation-only
 commit adds this verification section. The patch baseline is
 `92ad5ad6866cdd404539bfeb0452c248aad8b906` and the final tree includes all
 commits. Build12 staging is retained unchanged. Build13 was withdrawn after
 audit found the leaf fragment fog uniform defect, malformed-configuration
 verifier gap, repeated invariant computation, and build-provenance/harness
-issues; build14 supersedes it.
+issues. Build14 was superseded by build15 after audit found the per-cycle
+capturing cancellation lambda allocated inside the leaf work path; build15
+reuses the existing `Cycle` as `BooleanSupplier` and adds static/DEX and
+cancellation regressions.
 
 HQ2 extends `forest_gles3` with opt-in falling-leaf physics
 (`forest_leaf_physics_version=1`, `forest_leaf_count`, `forest_leaf_substeps`):
@@ -36,8 +40,9 @@ deterministic respawn, packed instance upload once per callback, and one
 dedicated instanced cutout leaf draw per color pass (excluded from the shadow
 pass). The leaf fragment shader shares the vertex stage's camera uniform for
 fog; terrain grid geometry and per-substep time are hoisted out of the particle
-loop; leaf slices check cancellation at bounded block boundaries. The evidence
-verifier requires whole JSON numbers for leaf fields and the `forest_gles3`
+loop; leaf slices check cancellation at bounded block boundaries and reuse the
+worker `Cycle` object as the cancellation supplier without allocating a per-cycle
+lambda. The evidence verifier requires whole JSON numbers for leaf fields and the `forest_gles3`
 payload. The three leaf fields are appended to canonical configuration text
 only when leaf physics is enabled, preserving legacy configuration hashes;
 leaf-enabled draw and completed-instance formulas are
@@ -51,31 +56,31 @@ Legacy formulas remain `5*render_passes - 1` and
 device execution or device configuration change was performed.
 
 Build provenance: the host build and APK build ran from the published
-code/build HEAD `178b92d654c0b7632e353a435360cafc0762f151` after
+code/build HEAD `f89a0c7d0498d6a1c739b4cba08b98c7e2cb19dd` after
 `git ls-remote origin refs/heads/master` confirmed the same commit. Each build
 ran through a Makefile whose `clean` prerequisite removed the relevant output
 directory first; the APK build clean removed
 `out/soong/.intermediates/adpf-workload-temp`, the two installed workload app
 directories and the temporary module copy, then synchronized the module copy,
 verified pre-build source/module parity, and ran the build. Post-build parity
-was checked read-only and matched. Build command (successful, exit 0, 02:12;
-log `/home/ederevx/roms/lineage-24-4-19/logs/build14.log`, 12991 bytes, sha256
-`2d3775590f837c95a4edaabe35d6ff3a7cfbe260d95d134c21ab680dd01eaedd`): the
+was checked read-only and matched. Build command (successful, exit 0, 02:10;
+log `/home/ederevx/roms/lineage-24-4-19/logs/build15.log`, 12999 bytes, sha256
+`a19d33260c2d60ce31737d90e07d71e00c9406e404e97f6a2dcb5a6ed236d5bf`): the
 Makefile's final step ran `cd /home/ederevx/roms/lineage-24-4-19 && source build/envsetup.sh && lunch lineage_dumpling-cp2a-user && m SfWorkload SfWorkloadGame -j32`
 
 Output APKs:
 
 - normal: `/home/ederevx/roms/lineage-24-4-19/out/target/product/dumpling/system_ext/app/SfWorkload/SfWorkload.apk`
   - size 233764 bytes
-  - SHA-256 `1b78e50bb7b85d9666e383b56a46899e5fceddf63611edbe62489a44cdbdb253`
+  - SHA-256 `03aee92a8dd3ccf34abd2954d5fa4f9cf93e7c0f80f65af18bc9a6678a63329e`
 - game: `/home/ederevx/roms/lineage-24-4-19/out/target/product/dumpling/system_ext/app/SfWorkloadGame/SfWorkloadGame.apk`
   - size 233764 bytes
-  - SHA-256 `3c1b14df44452f52ddcb48d4a764f8c8688b9a26289544ab09833e7712745ed8`
+  - SHA-256 `2b86b68262a51c95ea3d1cede8881cf008fc3cb0082c9f5ec350e2971bacc157`
 
 Verified via `aapt2 dump badging` / `dump xmltree`, `apksigner verify
 --print-certs`, and zip/DEX inspection (transcript
-`/home/ederevx/roms/lineage-24-4-19/logs/build14-verify.txt`, 9616 bytes,
-sha256 `6d129b019de2412db7f28f4e4d6812032e19713f7806ddbb169d88e36d776850`):
+`/home/ederevx/roms/lineage-24-4-19/logs/build15-verify.txt`, 9673 bytes,
+sha256 `c3a7468898489bc07d62e1076b6895f2b9591618665d8d214977f3dee73f2db7`):
 
 - packages `org.lineageos.sfworkload` and `org.lineageos.sfworkload.game`,
   versionCode 41, versionName 21, minSdkVersion 37, no `uses-permission`,
@@ -86,18 +91,21 @@ sha256 `6d129b019de2412db7f28f4e4d6812032e19713f7806ddbb169d88e36d776850`):
   `ae92b1f0ec7d317cf923b48c9965f0f580019e0605f55ddc65c33ac21460bf37` and
   SHA-1 `14d6d51b55b1f74a4c7aae9a654d160938d5aab1`.
 - Each APK contains 4 entries; `assets/default-run.json` byte-matches the source
-  asset; `classes.dex` files are byte-identical, 224508 bytes, SHA-256
-  `448b5a9a0f80cb8fd6e87a00d5a38c8150f721b46d7fd9c7a1c65b043162fa52`.
+  asset; `classes.dex` files are byte-identical, 224236 bytes, SHA-256
+  `e0be1483b999c12a7ca5f1e52c3dcce19f603452e9ce4c73975d608f84f079ce`.
   DEX strings contain `forest_gles3`, `ForestRenderer`, `ForestLeaves`,
   `forest_leaf_physics_version`, `forest_leaf_count`, `forest_leaf_substeps`,
   `glDrawElementsInstanced`, `glDrawArraysInstanced`,
   `glVertexAttribDivisor`, and `sampler2DShadow`, and contain neither
-  `glReadPixels` nor `glFinish`.
+  `glReadPixels` nor `glFinish` nor
+  `HintWorkerPool$$ExternalSyntheticLambda`.
 
-Static and host verification (all in the build14 verify transcript):
+Static and host verification (all in the build15 verify transcript):
 
 - `python3 -I tests/static_verify.py` → `OK: 35 presets, render schema, AGSL,
-  engine, forest, worker ownership, allowlists` (source and module copy).
+  engine, forest, worker ownership, allowlists` (source and module copy),
+  including a regression that `HintWorkerPool` passes its `Cycle` supplier
+  without a capturing lambda.
 - `python3 -I tests/verify_forest_render.py --self-test` → `OK: forest render
   verifier self-test (positives and negatives)`, including legacy and
   leaf-enabled draw/instance fixtures, shadow-pass overcount, partial
@@ -112,9 +120,10 @@ Static and host verification (all in the build14 verify transcript):
   1/2/4-worker partitions, reverse worker order, odd population 8191 coverage,
   terrain vertex and both triangle interiors, deterministic respawn generations,
   warmup-boundary continuity, equal simulated time across 2/4/8 substeps,
-  maximum count/substeps allocation and legacy/enabled shader hash list
-  separation. The P4 projection run is a separate configuration and reports
-  stateHash `454be5f76d2985d5` at sequence 2100.
+  maximum count/substeps allocation, cancellation at a bounded block boundary
+  returning zero checksum, and legacy/enabled shader hash list separation. The
+  P4 projection run is a separate configuration and reports stateHash
+  `454be5f76d2985d5` at sequence 2100.
 - All 14 GLSL ES 3.00 sources passed `glslangValidator` 11.0.0 validation and
   the leaf vertex/fragment pair linked (`-l`).
 - The clean-controlled host build compiled the host smoke and
