@@ -1,7 +1,7 @@
 /*
- * Copyright (C) 2026 The LineageOS Project
+ * Copyright (c) 2026 Edrick Sinsuan
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: MIT
  */
 package org.lineageos.sfworkload;
 
@@ -21,8 +21,8 @@ final class EngineShaders {
             + "uniform vec4 uInstance;\n"
             + "uniform float uTime;\n"
             + "uniform float uSequence;\n"
-            + "in vec3 aPosition;\n"
-            + "in vec3 aNormal;\n"
+            + "layout(location = 0) in vec3 aPosition;\n"
+            + "layout(location = 1) in vec3 aNormal;\n"
             + "out vec3 vNormal;\n"
             + "out vec3 vPosition;\n"
             + "void main() {\n"
@@ -78,7 +78,7 @@ final class EngineShaders {
 
     static final String FINAL_VERTEX =
             "#version 300 es\n"
-            + "in vec2 aPos;\n"
+            + "layout(location = 0) in vec2 aPos;\n"
             + "out vec2 vUv;\n"
             + "void main() {\n"
             + "  gl_Position = vec4(aPos, 0.0, 1.0);\n"

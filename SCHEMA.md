@@ -122,7 +122,7 @@ workers). `target_duration_ms` is constant for the whole session and is passed t
   With `payload=engine_gles3`, a visible SurfaceView is rendered by an EGL
   context owned by persistent worker 0 (included once in `createHintSession`),
   while workers 1..3 produce deterministic geometry/instance data; worker 0
-  waits the geometry barrier, submits GLES3 indexed instanced draws with
+  waits the geometry barrier, submits GLES3 indexed draws (one indexed draw per instance) with
   `shader_iterations` and `render_passes` alternating two RGBA8 FBO textures,
   swaps, and only then completes the cycle/report. Presets: `app-gles3-medium`,
   `app-gles3-heavy`, `game-gles3-medium`, `game-gles3-heavy`.
