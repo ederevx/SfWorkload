@@ -236,6 +236,14 @@ final class RunLedger {
         InlineFailures inline = inlineFailures(stages, reasons);
         b.putString("failure_stages", stages.toString());
         b.putString("failure_reasons", reasons.toString());
+        StringBuilder timestamps = new StringBuilder();
+        for (int i = 0; i < inline.shown; i++) {
+            if (i > 0) {
+                timestamps.append(',');
+            }
+            timestamps.append(failureNs[i]);
+        }
+        b.putString("failure_timestamps_ns", timestamps.toString());
         b.putInt("failures_shown", inline.shown);
         b.putBoolean("failure_entry_truncated", inline.entryCut);
         b.putBoolean("failure_list_truncated", inline.shown < failureCount);

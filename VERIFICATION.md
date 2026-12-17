@@ -1,0 +1,288 @@
+# Verification and handoff
+
+## Actual build and static verification results (2026-12-16, build9)
+
+Build command (successful, exit 0; log .tmp/adpf-workload-20261216/build-logs/build9.log, sha256 36a1dea0d6957628f492d6ab0de6bd1a1b166f2968ccee7fc776080f83450f86):
+`cd /home/ederevx/roms/lineage-24-4-19 && source build/envsetup.sh && lunch lineage_dumpling-cp2a-user && m OnePlusSfWorkload OnePlusSfWorkloadGame -j32`
+
+Output APKs:
+
+- normal: `/home/ederevx/roms/lineage-24-4-19/out/target/product/dumpling/system_ext/app/OnePlusSfWorkload/OnePlusSfWorkload.apk`
+  - size 139556 bytes
+  - SHA-256 `02e73e4c4927d64a9865810bc7a1a1f83d1487c43902a482247e11de4d6962ab`
+- game: `/home/ederevx/roms/lineage-24-4-19/out/target/product/dumpling/system_ext/app/OnePlusSfWorkloadGame/OnePlusSfWorkloadGame.apk`
+  - size 139556 bytes
+  - SHA-256 `1ccb480be14400fd8bce46bae2135c9da67cb3b397db55e5cebdcb9a0ac7988d`
+
+`aapt2 dump badging` / `xmltree` verified:
+
+- normal package `org.lineageos.sfworkload`, versionCode 37, versionName 17,
+  minSdk 37, targetSdk 37, no `uses-permission`, application category
+  undefined (no `appCategory`), `hardwareAccelerated=true`, Activity
+  `.WorkloadActivity` exported false, instrumentation `.WorkloadInstrumentation`
+  targeting `org.lineageos.sfworkload`.
+- game package `org.lineageos.sfworkload.game`, same version/SDK, no
+  `uses-permission`, `android:appCategory=0` (`ApplicationInfo.CATEGORY_GAME`
+  is 0 in this tree; `attrs_manifest.xml` enum `game=0`), Activity fully
+  qualified `org.lineageos.sfworkload.WorkloadActivity` exported false,
+  instrumentation `org.lineageos.sfworkload.WorkloadInstrumentation` targeting
+  `org.lineageos.sfworkload.game`.
+- Both APKs contain `classes.dex`, `resources.arsc`, `AndroidManifest.xml`, and
+  `assets/default-run.json`; both default-run assets byte-match the source
+  asset. Both `classes.dex` files are byte-identical (SHA-256
+  `80673e46a06bab18299caee92c96fe6c830831bd4e91b7f56b297f025f791125`);
+  they differ only in manifest package/category and instrumentation target.
+- Both are valid V3.0-signed APKs with the same signer certificate:
+  `EMAILADDRESS=evcsinsuan@gmail.com, CN=Edrick Sinsuan, OU=Edrick Sinsuan, O=Edrick Sinsuan, L=Tallahassee, ST=Florida, C=US`;
+  certificate SHA-256 `ae92b1f0ec7d317cf923b48c9965f0f580019e0605f55ddc65c33ac21460bf37`,
+  SHA-1 `14d6d51b55b1f74a4c7aae9a654d160938d5aab1`.
+
+DEX strings confirm the public API classes/methods (`PerformanceHintManager`,
+`createHintSession`, `getPreferredUpdateRateNanos`, `reportActualWorkDuration`),
+plus `FrameMetrics`, `Window$OnFrameMetricsAvailableListener`,
+`addOnFrameMetricsAvailableListener`, `View$OnDrawListener` (`setDrawListener`),
+`SurfaceControl`, `Canvas`, and `Paint`. No hidden `SessionTag`, config creation
+API, `setSustainedPerformanceMode`, `Runtime`/`ProcessBuilder`, `/system/bin`,
+or shell/settings command strings were found in source or normal DEX.
+
+All 15 preset JSON files passed static validation: exact key set matching
+`assets/default-run.json`, schema version 1, warmup 5000 ms, duration 30000 ms,
+repetitions 1, valid layer/position/color/z-order dimensions, valid alpha and
+worker/burst ranges. Presets include SF 11-layer opaque, SF 12-layer alpha 0.5
+overlapping, SF 16-layer alpha 0.5 higher-cost, HWUI, APP/GAME 30 s, and
+APP/GAME under/near/over plus burst examples.
+
+Still not done here: on-device install/run validation (intentionally out of
+scope for this task) and verifying device vendor Power HAL behavior/category
+remap with the installed APKs.
+
+## Scope of validation performed here
+
+This task builds **no ROM image and installs nothing on a device**. Validation
+in the build host is limited to:
+
+1. `m OnePlusSfWorkload OnePlusSfWorkloadGame` in the lineage-24.4.19 tree
+   (compile/package/manifest/Soong validation).
+2. APK metadata inspection (`aapt2 dump badging` / `aapt dump xmltree`,
+   `apksigner verify --print-certs` or equivalent) for package names, version,
+   SDK levels, app category, declared permissions, instrumentation
+   targetPackage/class, and signing certificate.
+3. DEX/source inspection: public API calls, session creation/reporting sites,
+   absence of hidden tag/knob selection, no shell/`Runtime.exec` or privileged
+   permissions, no `setSustainedPerformanceMode`.
+4. Static validation of the schema and preset JSON files, including exact key
+   sets, ranges and layer/position consistency.
+5. Checking that the `config_json` override merge rejects unknown keys and
+   invalid ranges before Activity launch.
+
+Real device validation is explicitly outstanding: installing these APKs and
+confirming package-category remapping, HWUI RenderThread session creation,
+FrameMetrics availability, SurfaceFlinger sessions, and on-device evidence
+requires a device run. This task does not claim those device results.
+
+## Why the instrumentation wall interval is longer than 30 s measured time
+
+The 91.12 s instrumentation interval recorded in the earlier `adpf-open`
+qualification (`b01-B`) is not the measured workload interval. The instrumentation
+`am instrument` process lifetime includes:
+
+- app process creation and instrumentation startup;
+- Activity launch and `waitForIdleSync()`;
+- SF layer/buffer preparation (when `mode=sf`);
+- configured **warmup** (`warmup_ms`), which precedes the measured window;
+- the measured `duration_ms` (30 s in the qualification preset);
+- drain timeout / final in-flight callback completion;
+- SF detach and Activity finish/destroy wait;
+- reset settle (`reset_settle_ms`);
+- evidence flush and result bundle emission, including file digests.
+
+Historical leg `b01-B` recorded a 91.12 s instrumentation interval and one
+configured 30 s measurement (`leg-results.csv`: `8550.91,8642.03,91.12`;
+`workload.json`: `duration_ms=30000`, `repetitions=1`). The remaining 61.12 s
+cannot be attributed from the retained workload summary; the historical
+qualification record explicitly notes that these intervals exceeded the frozen
+75 s instrument timeout and that harness deadline enforcement was corrected
+prospectively. Attribution requires the original resolved configuration, phase
+timestamps and runner events. Instrumentation timing includes preparation,
+warmup, measurement, drain, teardown and reporting. Each new qualification
+preset requests one 5 s warmup and one 30 s measurement per invocation; if a
+4-repetition campaign is intended, it is four separate instrumentation
+invocations (a campaign procedure), not a single 120 s run. The ledger's own
+measured interval is always reported separately and never confused with the
+instrumentation wall interval.
+
+## Mode-specific checks to perform after the APKs are available
+
+Run these only on a test device; do not install globally on a daily driver.
+
+```sh
+# Metadata
+aapt2 dump badging /home/ederevx/roms/lineage-24-4-19/out/target/product/dumpling/system_ext/app/OnePlusSfWorkload/OnePlusSfWorkload.apk
+aapt2 dump badging /home/ederevx/roms/lineage-24-4-19/out/target/product/dumpling/system_ext/app/OnePlusSfWorkloadGame/OnePlusSfWorkloadGame.apk
+unzip -l /home/ederevx/roms/lineage-24-4-19/out/target/product/dumpling/system_ext/app/OnePlusSfWorkload/OnePlusSfWorkload.apk
+
+# Quote config_json safely across host and device shells; use unique run_id values.
+config=$(jq -c . presets/sf-12-layer-alpha-0.5.json)
+adb shell "am instrument -w -r -e config_json '$config' org.lineageos.sfworkload/org.lineageos.sfworkload.WorkloadInstrumentation"
+
+config=$(jq -c . presets/hwui-30s.json)
+adb shell "am instrument -w -r -e config_json '$config' org.lineageos.sfworkload/org.lineageos.sfworkload.WorkloadInstrumentation"
+
+config=$(jq -c . presets/app-30s.json)
+adb shell "am instrument -w -r -e config_json '$config' org.lineageos.sfworkload/org.lineageos.sfworkload.WorkloadInstrumentation"
+
+config=$(jq -c . presets/game-30s.json)
+adb shell "am instrument -w -r -e config_json '$config' org.lineageos.sfworkload.game/org.lineageos.sfworkload.WorkloadInstrumentation"
+```
+
+After each run, collect:
+
+```sh
+# Use the app-specific external files path returned in the instrumentation result's
+# evidence keys; do not depend on run-as for a non-debuggable user-build APK.
+adb shell ls -l /sdcard/Android/data/org.lineageos.sfworkload/files/sfworkload
+adb shell ls -l /sdcard/Android/data/org.lineageos.sfworkload.game/files/sfworkload
+# Collect live SF/session diagnostics during the workload, since teardown removes resources:
+adb shell dumpsys SurfaceFlinger --list
+adb shell dumpsys power | sed -n '/PerformanceHint/,/^$/p'
+```
+
+Expected evidence per repetition:
+
+- `sfworkload-<runid>-config.txt` with hash matching `config_hash`;
+- `sfworkload-<runid>-campaign.txt` listing every repetition file and digest;
+- `sfworkload-<runid>-r<n>.csv` ledger callback rows for every mode; SF
+  submissions/commits only in sf mode;
+- `sfworkload-<runid>-r<n>-mode.csv` for hwui/app/game: `row_type=frame`
+  callback rows plus `row_type=frame_metrics` rows with supported FrameMetrics
+  (including `metric_vsync_id`/`metric_delivery_ns` etc.);
+- `sfworkload-<runid>-r<n>-sess.csv` for app/game: one row per worker cycle
+  with worker TIDs, target, preferred update rate, actual cycle duration and
+  one `reportActualWorkDuration` outcome.
+
+Explicit negative/unsupported checks:
+
+- Running `mode=app` or `mode=hwui` with the game package must fail with
+  package/category validation before launching the Activity.
+- Running `mode=game` with the normal package must fail the same way.
+- A non-game package must not claim a GAME remap; game mode requires the game
+  package's `appCategory=game` and the OS HintManagerService category remap.
+- HWUI must not contain an explicit `createHintSession` call; APP/GAME must
+  create one through public `PerformanceHintManager` only.
+- No root/shell permission or hidden tag injection is requested or used.
+
+## Corrections applied after the first implementation audit
+
+- `measured_callbacks` is now written as a Bundle **int** (not Long), so
+  `producerInvalidReason()` reads a positive measured count.
+- `WorkloadActivity` passes `this::disarmLiveness` into both non-SF
+  `ModeRun` entry points; `ModeRun` calls it exactly once when stopping
+  (including startup failure and Activity destruction) before cleanup/drain, and
+  the instrumentation does not re-arm liveness after an already-complete
+  startup failure. This fixes the HWUI/APP/GAME drain watchdog abort.
+- `HintWorkerPool` now has one absolute cycle deadline shared by UI wait and
+  worker barrier, atomic cycle state (`pending/reporting/reported/cancelled/
+  failed`), cancellation checks between work units, per-worker completed-unit
+  accounting, a single lock serializing report admission/report/close,
+  configured startup/cleanup budgets, and explicit cleanup failure when a
+  worker remains alive. Session CSV adds `cycle_start_ns`, `cycle_end_ns`,
+  `report_attempted`, `report_start_ns`, `report_end_ns` (invariant actual =
+  cycle_end - cycle_start).
+- `ModeRun` now verifies measured frames were actually drawn (and for HWUI
+  associated measured FrameMetrics exist), tracks submitted/drawn/missing/
+  mismatch counts, attributes FrameMetrics by vsync ID or unique intended
+  timestamp (recording `metric_association`), and uses a `LinkedHashMap` for
+  deterministic frame order. Evidence capacity is `3*max_callbacks+128` with
+  `max_callbacks <= 20000`.
+- SF configs whose cyclic positions and buffers are visually static are
+  rejected; the 11-layer alpha-0.5 preset is supplied in addition to 11-layer
+  opaque, 12-layer alpha-0.5 and 16-layer alpha-0.5 higher-cost.
+- RunConfig evidence filename tail accounts for `-mode.csv`/`-sess.csv`;
+  strict JSON type checks are used for strings/booleans/doubles;
+  `required_refresh_hz` is finite > 0; non-SF modes skip SF BufferBank
+  preparation; ModeRun warmup clock/trace starts after preparation.
+- Common identity/display/clock facts are added to every mode summary and
+  per-repetition evidence bundles are attached to repetition summaries for
+  campaign digests. `VERIFICATION.md` replaces the unverified 60 s-warmup claim
+  with the actual historical-record statement.
+
+## Illustrative evidence examples (not device measurements)
+
+See `examples/` for clearly labelled synthetic examples of config.txt,
+campaign.txt, mode.csv and sess.csv headers/rows. They are format examples only,
+never measured results.
+
+## Transfer
+
+- Local shared: `/home/shared/roms/adpf-workload-20261216/`
+- Approved OneDrive: `od:Temp/20261216/adpf-workload-20261216/`
+- Bundle: `/home/ederevx/.tmp/adpf-workload-20261216.tar.gz` (SHA-256 recorded
+  in the transfer directory/notification after packaging).
+
+## Additional corrections after the second audit (build9)
+
+- Added `last_ledger_failure_timestamps_ns` to `RESULT_TEXT_KEYS` so the
+  terminal result schema accepts the new ledger summary field.
+- `HintWorkerPool.runCycle` retains a completed admitted-report result on
+  callback timeout and marks the deadline in evidence; admission checks the
+  absolute deadline immediately before `PENDING -> REPORTING`. Lifecycle uses a
+  timed `ReentrantLock` with deferred close when a report blocks past the
+  cleanup budget.
+- `ModeRun` pending-draw guard tests the unresolved pending row; only
+  `onDrawComplete()` sets rendered sequence/checksum. Session rows are emitted
+  once for completed and failed/excepted cycles. Stop wall/elapsed clocks are
+  captured at stop; publication has separate clocks.
+- `VsyncLoop` uses a continuous scene index (initial scene frame 0, first
+  callback uses 1) while ledger `frame_index` still resets at measured
+  boundary; join by `sequence`/`phase`.
+- Initial-callback liveness uses watchdog arm time and reports `no first vsync
+  callback` distinctly.
+- Common thread-identity augmentation preserves the rich `tid:comm` snapshot
+  and records publish-time snapshot; illustrative CSVs regenerated with exact
+  42/23-column counts validated by Python csv reader.
+
+## Corrections after the third audit (build9)
+
+- `HintWorkerPool.runCycle` now splits `ExecutionException` from grace-timeout:
+  execution failures rethrow preserving their cause; a grace timeout returns an
+  unresolved `CycleResult` snapshot instead of throwing. The snapshot reports
+  `reportAttempted` from the cycle state, worker TIDs/checksums/timestamps,
+  cycle start/end and an explicit `report outcome unresolved after callback
+  deadline` error, so the row no longer records an attempted report as never
+  attempted.
+- `ModeRun` counts attempted, successful, failed, unresolved and unattempted
+  session reports separately (`session_report_attempted`, `_unresolved`,
+  `_unattempted`).
+- Deferred native `close()` failures append to `closeError` instead of being
+  discarded when deferral was already recorded.
+- `VsyncLoop` summary now carries explicit `start_ns`, `warmup_end_ns`,
+  `measure_start_ns`, `stop_ns` and `publish_ns` phase boundaries.
+- Shared and OneDrive delivery archives are rebuilt from the same canonical
+  staging tree so the stale documentation copy no longer differs.
+
+## Corrections after the fourth audit (build9)
+
+- `Cycle` records the attempted-report observation atomically per field:
+  `reportAttempted`, `reportSequence`, `reportStartNs`, `reportOk`,
+  `reportError`, `reportEndNs` are written immediately before/after the API
+  call; timeout snapshots copy them and set `reportUnresolved` from
+  `reportAttempted && reportEndNs < 0`. Admission without invocation stays
+  `reportAttempted=false`.
+- `ModeRun` uses the explicit `reportUnresolved` flag: invariants are
+  `attempted = successes + failures + unresolved` and
+  `cycles = attempted + unattempted`; exception-generated rows apply the same
+  accounting. `submissionNs` is assigned only on successful invalidation.
+- `closed` and `sessionClosed` are volatile, fixing visibility between
+  `close()` under `stateLock` and the coordinator under `sessionLock`.
+- Verification metadata states the exact APK size (139556 bytes) and the
+  external manifest records APK and archive digests separately.
+
+## Corrections after the fifth audit (build9)
+
+- `Cycle` publishes one immutable `ReportObservation` through a single volatile
+  reference before and after `reportActualWorkDuration`; timeout snapshot reads
+  that reference once and derives attempted/sequence/start/end/ok/error/
+  unresolved consistently from it.
+- `ModeFrame` carries `reportUnresolved`; one `recordSessionRow` helper is the
+  sole emission and accounting path (called once in `finally` for non-HWUI),
+  guaranteeing cycles == session CSV rows and attempted == successes+failures+unresolved.

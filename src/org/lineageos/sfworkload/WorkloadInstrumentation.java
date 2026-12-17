@@ -173,19 +173,24 @@ public final class WorkloadInstrumentation extends Instrumentation {
         // overflow instead of the configured callback limit that actually stopped the repetition.
         RunLedger ledger = new RunLedger(config.maxCallbacks() + 1, config.maxInlineText());
         activeLedger = ledger;
-        BufferBank bank = new BufferBank(config);
+        BufferBank bank = null;
+        boolean surfaceMode = RunConfig.MODE_SF.equals(config.mode());
         WorkloadActivity running = null;
         try {
             checkCancelled();
-            // One absolute allowance for the whole bank: the watchdog's single occurrence in
-            // campaign_budget_ms covers preparing every buffer, so the bank must not spend a fresh
-            // full timeout per buffer. Cancellation is polled before each allocation and each
-            // render; nothing here claims that a blocking native allocation can be interrupted.
-            armPhaseWatchdog(config.prepareTimeoutMs(), "prepare");
-            long prepareDeadline = System.nanoTime()
-                    + TimeUnit.MILLISECONDS.toNanos((long) config.prepareTimeoutMs());
-            bank.prepare(prepareExecutor, prepareDeadline, () -> aborted);
-            checkCancelled();
+            if (surfaceMode) {
+                bank = new BufferBank(config);
+                // One absolute allowance for the whole bank: the watchdog's single occurrence in
+                // campaign_budget_ms covers preparing every buffer, so the bank must not spend a
+                // fresh full timeout per buffer. Cancellation is polled before each allocation and
+                // each render; nothing here claims that a blocking native allocation can be
+                // interrupted.
+                armPhaseWatchdog(config.prepareTimeoutMs(), "prepare");
+                long prepareDeadline = System.nanoTime()
+                        + TimeUnit.MILLISECONDS.toNanos((long) config.prepareTimeoutMs());
+                bank.prepare(prepareExecutor, prepareDeadline, () -> aborted);
+                checkCancelled();
+            }
 
             // The launch blocks on the instrumentation thread, so it runs on its own thread and is
             // bounded here: a blocked startActivitySync() must not be able to outlast the watchdog.
@@ -193,18 +198,23 @@ public final class WorkloadInstrumentation extends Instrumentation {
             running = launchActivityBounded(config);
             activity = running;
             final WorkloadActivity started = running;
+            final BufferBank startBank = bank;
 
             CompletableFuture<Bundle> phase = onMainThread(
-                    () -> started.startRun(config, bank, ledger, this::disarmLiveness),
+                    () -> started.startRun(config, startBank, ledger, this::disarmLiveness),
                     config.phaseSlackMs());
             // Liveness watches callbacks only; the loop disarms it when submission stops, so the
-            // drain window is not counted as missing callbacks.
-            armLivenessWatchdog(config, ledger);
+            // drain window is not counted as missing callbacks. Never re-arm it when startup
+            // already completed synchronously (for example a failed hint session).
+            if (!phase.isDone()) {
+                armLivenessWatchdog(config, ledger);
+            }
             long measureBudget = measureBudgetMs(config);
             armPhaseWatchdog(measureBudget, "measure");
 
             Bundle summary = phase.get(measureBudget, TimeUnit.MILLISECONDS);
             disarmLiveness();
+            augmentCommonSummary(config, started, summary);
             recordRepetition(config, repetition, summary);
 
             // The measurement deadline belongs to the measurement. Teardown gets its own budget, so
@@ -242,9 +252,11 @@ public final class WorkloadInstrumentation extends Instrumentation {
             if (running != null) {
                 finishRepetition(running, config, repetition);
             }
-            bank.close();
+            if (bank != null) {
+                bank.close();
+            }
             ledger.finish(System.nanoTime());
-            String evidenceError = emitEvidence(ledger, config, repetition);
+            String evidenceError = emitEvidence(ledger, config, repetition, running);
             if (evidenceError != null) {
                 recordEvidenceFailure(repetition, evidenceError);
             }
@@ -746,7 +758,8 @@ public final class WorkloadInstrumentation extends Instrumentation {
      * indefinitely. Delivery happens here, on the campaign thread, never on the writer's, so a write
      * that outlives its budget cannot deliver a record after the campaign's own result.
      */
-    private String emitEvidence(RunLedger ledger, RunConfig config, int repetition) {
+    private String emitEvidence(RunLedger ledger, RunConfig config, int repetition,
+            WorkloadActivity modeActivity) {
         ExecutorService executor = ioExecutor;
         Context context = getTargetContext();
         Bundle status = null;
@@ -756,7 +769,15 @@ public final class WorkloadInstrumentation extends Instrumentation {
         } else {
             long budget = config.evidenceTimeoutMs();
             CompletableFuture<Bundle> written = CompletableFuture.supplyAsync(
-                    () -> ledger.emit(config, repetition, context), executor);
+                    () -> {
+                        Bundle emitted = ledger.emit(config, repetition, context);
+                        ModeEvidence modeEvidence = modeActivity == null ? null
+                                : modeActivity.modeEvidence();
+                        if (modeEvidence != null) {
+                            emitted = modeEvidence.emit(context, config, repetition, emitted);
+                        }
+                        return emitted;
+                    }, executor);
             try {
                 status = written.get(budget, TimeUnit.MILLISECONDS);
             } catch (TimeoutException e) {
@@ -779,8 +800,64 @@ public final class WorkloadInstrumentation extends Instrumentation {
             status.putBoolean("evidence_missing", true);
             status.putString("evidence_error", waitError);
         }
+        summaryFor(repetition).putBundle("evidence", new Bundle(status));
         sendStatus(Activity.RESULT_OK, status);
         return waitError != null ? waitError : status.getString("evidence_error");
+    }
+
+    /** Shared identity, clock-domain and display facts added to every mode's repetition summary. */
+    private void augmentCommonSummary(RunConfig config, WorkloadActivity running, Bundle summary) {
+        Context target = getTargetContext();
+        summary.putString("package", target == null ? "" : target.getPackageName());
+        if (target != null) {
+            android.content.pm.ApplicationInfo appInfo = target.getApplicationInfo();
+            summary.putInt("application_category",
+                    appInfo == null ? android.content.pm.ApplicationInfo.CATEGORY_UNDEFINED
+                            : appInfo.category);
+        }
+        summary.putInt("uid", android.os.Process.myUid());
+        summary.putInt("pid", android.os.Process.myPid());
+        summary.putString("clock_domain_phase", "System.nanoTime monotonic (ns)");
+        summary.putString("clock_domain_work", "SystemClock.uptimeNanos (ns)");
+        summary.putString("clock_domain_wall", "System.currentTimeMillis (ms)");
+        if (running != null) {
+            Bundle display = running.describeDisplay();
+            if (display != null) {
+                summary.putLong("refresh_period_ns",
+                        display.getLong("refresh_period_ns", -1L));
+                summary.putBundle("display_snapshot", display);
+            }
+        }
+        if (!summary.containsKey("process_thread_identities")) {
+            StringBuilder ids = new StringBuilder();
+            java.io.File[] tasks = new java.io.File("/proc/self/task").listFiles();
+            if (tasks != null) {
+                java.util.Arrays.sort(tasks);
+                for (java.io.File task : tasks) {
+                    if (ids.length() > 0) {
+                        ids.append(';');
+                    }
+                    String name = "?";
+                    try (java.io.FileInputStream in =
+                            new java.io.FileInputStream(new java.io.File(task, "comm"))) {
+                        byte[] buffer = new byte[64];
+                        int n = in.read(buffer);
+                        if (n > 0) {
+                            name = new String(buffer, 0, n,
+                                    java.nio.charset.StandardCharsets.US_ASCII).trim()
+                                    .replace(' ', '_');
+                        }
+                    } catch (java.io.IOException | RuntimeException ignored) {
+                        name = "?";
+                    }
+                    ids.append(task.getName()).append(':').append(name);
+                }
+            }
+            summary.putString("process_thread_identities", ids.toString());
+        }
+        summary.putString("process_thread_identities_at_publish",
+                java.util.Arrays.toString(new java.io.File("/proc/self/task").list()));
+        summary.putInt("instrumentation_tid", android.os.Process.myTid());
     }
 
     /** Campaign-level abort; the teardown of the current repetition still completes. */
@@ -1030,7 +1107,7 @@ public final class WorkloadInstrumentation extends Instrumentation {
         final LaunchHandle launch = new LaunchHandle(mainHandler);
         Thread thread = new Thread(() -> {
             try {
-                launch.future().complete(launchActivity());
+                launch.future().complete(launchActivity(config));
             } catch (Throwable t) {
                 launch.future().completeExceptionally(t);
             }
@@ -1094,9 +1171,11 @@ public final class WorkloadInstrumentation extends Instrumentation {
         }
     }
 
-    private WorkloadActivity launchActivity() {
+    private WorkloadActivity launchActivity(RunConfig config) {
         Intent intent = new Intent(Intent.ACTION_MAIN);
         intent.setClassName(getTargetContext(), WorkloadActivity.class.getName());
+        intent.putExtra(WorkloadActivity.EXTRA_MODE, config.mode());
+        intent.putExtra(WorkloadActivity.EXTRA_PAYLOAD, config.payload());
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK);
         Activity launched = startActivitySync(intent);
         waitForIdleSync();
@@ -1155,6 +1234,19 @@ public final class WorkloadInstrumentation extends Instrumentation {
         if (failed > 0) {
             return failed + " submission(s) failed";
         }
+        if (summary.getBoolean("render_validation_failed")) {
+            String renderFailure = summary.getString("render_validation_failure");
+            return renderFailure == null ? "render validation failed" : renderFailure;
+        }
+        if (!RunConfig.MODE_SF.equals(config.mode())) {
+            if (summary.getInt("draw_callbacks_measured") <= 0) {
+                return "no measured draw completion";
+            }
+            if (RunConfig.MODE_HWUI.equals(config.mode())
+                    && summary.getInt("metrics_matched_measured") <= 0) {
+                return "no measured associated FrameMetrics for HWUI";
+            }
+        }
         Bundle display = summary.getBundle("display");
         String changed = display == null ? null : display.getString("environment_change");
         if (changed != null) {
@@ -1192,16 +1284,16 @@ public final class WorkloadInstrumentation extends Instrumentation {
             return;
         }
         cancel(livenessTask);
+        final long armedNs = System.nanoTime();
         long period = Math.max(config.livenessMinPeriodMs(),
                 config.callbackTimeoutMs() / config.livenessPeriodDivisor());
         livenessTask = executor.scheduleAtFixedRate(() -> {
             long last = ledger.lastCallbackNs();
-            if (last == 0L) {
-                return;
-            }
-            long silenceMs = (System.nanoTime() - last) / 1000000L;
+            long referenceNs = last == 0L ? armedNs : last;
+            long silenceMs = (System.nanoTime() - referenceNs) / 1000000L;
             if (silenceMs > config.callbackTimeoutMs()) {
-                abort("watchdog: no vsync callback for " + silenceMs + " ms (limit "
+                abort("watchdog: " + (last == 0L ? "no first vsync callback"
+                        : "no vsync callback") + " for " + silenceMs + " ms (limit "
                         + config.callbackTimeoutMs() + " ms)");
             }
         }, period, period, TimeUnit.MILLISECONDS);

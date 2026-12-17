@@ -6,6 +6,7 @@
 package org.lineageos.sfworkload;
 
 import android.content.Context;
+import android.content.pm.ApplicationInfo;
 import android.content.res.AssetManager;
 import android.os.Bundle;
 import android.os.IBinder;
@@ -97,7 +98,72 @@ final class RunConfig {
             "required_mode_id",
             "required_refresh_hz",
             "required_rotation",
-            "required_brightness"));
+            "required_brightness",
+            "mode",
+            "seed",
+            "work_units",
+            "target_duration_ms",
+            "worker_count",
+            "burst_period_cycles",
+            "burst_length_cycles",
+            "burst_work_units",
+            "hwui_draw_ops",
+            "payload",
+            "coverage_permille",
+            "mesh_grid",
+            "instance_count",
+            "shader_iterations",
+            "render_passes",
+            "render_scale_permille",
+            "animate_transform"));
+
+    static final String MODE_SF = "sf";
+    static final String MODE_HWUI = "hwui";
+    static final String MODE_APP = "app";
+    static final String MODE_GAME = "game";
+    static final String PAYLOAD_LEGACY = "legacy";
+    static final String PAYLOAD_SF_COMPOSITE = "sf_composite";
+    static final String PAYLOAD_HWUI_AGSL = "hwui_agsl";
+    static final String PAYLOAD_ENGINE_GLES3 = "engine_gles3";
+    private static final Set<String> KNOWN_PAYLOADS = Set.of(PAYLOAD_LEGACY,
+            PAYLOAD_SF_COMPOSITE, PAYLOAD_HWUI_AGSL, PAYLOAD_ENGINE_GLES3);
+    static final String PACKAGE_NORMAL = "org.lineageos.sfworkload";
+    static final String PACKAGE_GAME = "org.lineageos.sfworkload.game";
+
+    private static final int DEFAULT_SEED = 1;
+    private static final int DEFAULT_WORK_UNITS = 20000;
+    private static final int DEFAULT_TARGET_DURATION_MS = 16;
+    private static final int DEFAULT_WORKER_COUNT = 1;
+    private static final int DEFAULT_HWUI_DRAW_OPS = 600;
+    private static final int MAX_WORK_UNITS = 10000000;
+    private static final int MAX_HWUI_DRAW_OPS = 20000;
+    private static final int MAX_TARGET_DURATION_MS = 1000;
+    private static final int MAX_WORKER_COUNT = 4;
+    private static final int MAX_BURST_PERIOD_CYCLES = 100000;
+    private static final int DEFAULT_COVERAGE_PERMILLE = 1000;
+    private static final int DEFAULT_MESH_GRID = 32;
+    private static final int DEFAULT_INSTANCE_COUNT = 16;
+    private static final int DEFAULT_SHADER_ITERATIONS = 4;
+    private static final int DEFAULT_RENDER_PASSES = 1;
+    private static final int DEFAULT_RENDER_SCALE_PERMILLE = 1000;
+    private static final int MIN_COVERAGE_PERMILLE = 100;
+    private static final int MAX_COVERAGE_PERMILLE = 1000;
+    private static final int MIN_MESH_GRID = 4;
+    private static final int MAX_MESH_GRID = 128;
+    private static final int MIN_INSTANCE_COUNT = 1;
+    private static final int MAX_INSTANCE_COUNT = 256;
+    private static final int MIN_SHADER_ITERATIONS = 1;
+    private static final int MAX_SHADER_ITERATIONS = 64;
+    private static final int MIN_RENDER_PASSES = 1;
+    private static final int MAX_RENDER_PASSES = 8;
+    private static final int MIN_RENDER_SCALE_PERMILLE = 250;
+    private static final int MAX_RENDER_SCALE_PERMILLE = 1000;
+    /** Upper bound for per-callback evidence rows; keeps frame+metric+session buffers bounded. */
+    private static final int MAX_MODE_CALLBACKS = 20000;
+    private static final int MAX_EVIDENCE_SUFFIX_BYTES = Math.max(
+            Math.max("-mode.csv".length(), "-sess.csv".length()),
+            Math.max("-render.csv".length(),
+                    Math.max("-config.txt".length(), "-campaign.txt".length())));
 
     private static final int SCHEMA_VERSION = 1;
 
@@ -134,14 +200,15 @@ final class RunConfig {
 
     /** Widest tail any evidence name carries besides the identity, in bytes. */
     static int evidenceTailBytes(int repetitions) {
-        int records = REPETITION_MARKER_BYTES + repetitionDigits(repetitions)
-                + RECORDS_FILE_SUFFIX.length();
-        return Math.max(records, Math.max(CONFIG_FILE_SUFFIX.length(), CAMPAIGN_FILE_SUFFIX.length()));
+        int digits = repetitionDigits(repetitions);
+        int rowTail = REPETITION_MARKER_BYTES + digits + MAX_EVIDENCE_SUFFIX_BYTES;
+        return Math.max(rowTail, Math.max(CONFIG_FILE_SUFFIX.length(),
+                CAMPAIGN_FILE_SUFFIX.length()));
     }
 
     private static final int MAX_RUN_ID_LENGTH = MAX_FILE_NAME_BYTES
-            - RECORDS_FILE_PREFIX.length()   // "sfworkload-"
-            - Math.max(CONFIG_FILE_SUFFIX.length(), CAMPAIGN_FILE_SUFFIX.length());
+            - RECORDS_FILE_PREFIX.length()
+            - MAX_EVIDENCE_SUFFIX_BYTES - REPETITION_MARKER_BYTES - 10;
 
     private static final String RUN_ID_PATTERN = "[A-Za-z0-9._-]{1," + MAX_RUN_ID_LENGTH + "}";
 
@@ -159,7 +226,10 @@ final class RunConfig {
     static final String[] RESULT_TEXT_KEYS = {
             "status", "producer_status", "abort_reason", "config_error", "error",
             "config_file_error", "campaign_file_error",
+            "mode_file_error", "session_file_error", "render_file_error",
+            "shader_error",
             "last_ledger_failure_stages", "last_ledger_failure_reasons",
+            "last_ledger_failure_timestamps_ns",
             "last_cleanup_reason", "last_cleanup_teardown_failure",
             "build_fingerprint", "build_display", "build_id", "build_incremental",
             "result_error"};
@@ -171,7 +241,9 @@ final class RunConfig {
      * the rest of the result, by {@code WorkloadInstrumentation.emitResults}.
      */
     static final String[] RESULT_LINK_KEYS = {
-            "config_file", "config_file_sha256", "campaign_file", "campaign_file_sha256"};
+            "config_file", "config_file_sha256", "campaign_file", "campaign_file_sha256",
+            "mode_file", "mode_file_sha256", "session_file", "session_file_sha256",
+            "render_file", "render_file_sha256"};
 
     private static final Set<String> RESULT_TEXT_KEY_SET = Set.of(RESULT_TEXT_KEYS);
     private static final Set<String> RESULT_LINK_KEY_SET = Set.of(RESULT_LINK_KEYS);
@@ -231,6 +303,23 @@ final class RunConfig {
     private final Integer requiredBrightness;
     private final int repetition;
     private final String configHash;
+    private final String mode;
+    private final int seed;
+    private final int workUnits;
+    private final int targetDurationMs;
+    private final int workerCount;
+    private final int burstPeriodCycles;
+    private final int burstLengthCycles;
+    private final int burstWorkUnits;
+    private final int hwuiDrawOps;
+    private final String payload;
+    private final int coveragePermille;
+    private final int meshGrid;
+    private final int instanceCount;
+    private final int shaderIterations;
+    private final int renderPasses;
+    private final int renderScalePermille;
+    private final boolean animateTransform;
 
     private RunConfig(int schemaVersion, String runId, int widthPx, int heightPx,
             int[][][] positions, int[] colors, float alpha, boolean opaque, int[] zOrder,
@@ -241,7 +330,11 @@ final class RunConfig {
             double refreshHzTolerance, int maxTotalBufferBytes, int maxPositionEntries,
             int maxCampaignMs, int maxInlineText, Integer requiredDisplayId, Integer requiredModeId,
             Double requiredRefreshHz, Integer requiredRotation, Integer requiredBrightness,
-            int repetition) {
+            int repetition, String mode, int seed, int workUnits, int targetDurationMs,
+            int workerCount, int burstPeriodCycles, int burstLengthCycles, int burstWorkUnits,
+            int hwuiDrawOps, String payload, int coveragePermille, int meshGrid, int instanceCount,
+            int shaderIterations, int renderPasses, int renderScalePermille,
+            boolean animateTransform) {
         this.schemaVersion = schemaVersion;
         this.runId = runId;
         this.widthPx = widthPx;
@@ -276,6 +369,23 @@ final class RunConfig {
         this.requiredRotation = requiredRotation;
         this.requiredBrightness = requiredBrightness;
         this.repetition = repetition;
+        this.mode = mode;
+        this.seed = seed;
+        this.workUnits = workUnits;
+        this.targetDurationMs = targetDurationMs;
+        this.workerCount = workerCount;
+        this.burstPeriodCycles = burstPeriodCycles;
+        this.burstLengthCycles = burstLengthCycles;
+        this.burstWorkUnits = burstWorkUnits;
+        this.hwuiDrawOps = hwuiDrawOps;
+        this.payload = payload;
+        this.coveragePermille = coveragePermille;
+        this.meshGrid = meshGrid;
+        this.instanceCount = instanceCount;
+        this.shaderIterations = shaderIterations;
+        this.renderPasses = renderPasses;
+        this.renderScalePermille = renderScalePermille;
+        this.animateTransform = animateTransform;
         // Before the hash: the bound is part of the canonical text, so a value computed later would
         // be hashed as zero while being reported as its real value.
         this.campaignBudgetMs = campaignBudgetOrOverflow();
@@ -300,7 +410,37 @@ final class RunConfig {
                 merged.put(key, override.get(key));
             }
         }
-        return fromJson(merged);
+        RunConfig config = fromJson(merged);
+        config.validatePackageMode(context);
+        return config;
+    }
+
+    private void validatePackageMode(Context context) throws JSONException {
+        String packageName = context.getPackageName();
+        ApplicationInfo info = context.getApplicationInfo();
+        int category = info == null ? ApplicationInfo.CATEGORY_UNDEFINED : info.category;
+        boolean gameCategory = category == ApplicationInfo.CATEGORY_GAME;
+        if (MODE_GAME.equals(mode)) {
+            if (!PACKAGE_GAME.equals(packageName) || !gameCategory) {
+                throw new JSONException("mode=game requires package " + PACKAGE_GAME
+                        + " with application category CATEGORY_GAME; this package is "
+                        + packageName + " category=" + category);
+            }
+        } else if (MODE_APP.equals(mode)) {
+            if (!PACKAGE_NORMAL.equals(packageName) || gameCategory) {
+                throw new JSONException("mode=app requires non-game package " + PACKAGE_NORMAL
+                        + "; this package is " + packageName + " category=" + category);
+            }
+        } else if (MODE_SF.equals(mode) || MODE_HWUI.equals(mode)) {
+            if (!PACKAGE_NORMAL.equals(packageName) || gameCategory) {
+                throw new JSONException("mode=" + mode + " requires non-game package "
+                        + PACKAGE_NORMAL + "; this package is " + packageName
+                        + " category=" + category);
+            }
+        } else {
+            throw new JSONException("unsupported mode " + bounded(mode, 64)
+                    + "; expected sf, hwui, app or game");
+        }
     }
 
     private static RunConfig fromJson(JSONObject o) throws JSONException {
@@ -312,7 +452,7 @@ final class RunConfig {
 
         // One run identity is frozen before the hash is taken; a layer name, a ledger record and a
         // capture can therefore always be joined on it.
-        String runId = o.isNull("run_id") ? null : o.getString("run_id");
+        String runId = o.isNull("run_id") ? null : strictString(o, "run_id");
         if (runId == null) {
             runId = "run-" + UUID.randomUUID();
         } else if (!runId.matches(RUN_ID_PATTERN)) {
@@ -380,7 +520,7 @@ final class RunConfig {
             colors[i] = parseArgb(colorTable.getString(i), i);
         }
 
-        double alphaValue = o.getDouble("alpha");
+        double alphaValue = strictDouble(o, "alpha");
         if (!Double.isFinite(alphaValue) || alphaValue <= 0.0d || alphaValue > 1.0d) {
             throw new JSONException("alpha must be finite and within (0, 1]: an invisible "
                     + "qualification configuration measures nothing: " + alphaValue);
@@ -412,9 +552,9 @@ final class RunConfig {
                 positions,
                 colors,
                 (float) alphaValue,
-                o.getBoolean("opaque"),
+                strictBoolean(o, "opaque"),
                 zOrder,
-                o.getBoolean("allow_overlap"),
+                strictBoolean(o, "allow_overlap"),
                 intField(o, "warmup_ms", 0, Integer.MAX_VALUE),
                 intField(o, "duration_ms", 1, Integer.MAX_VALUE),
                 intField(o, "repetitions", 1, Integer.MAX_VALUE),
@@ -431,7 +571,7 @@ final class RunConfig {
                 intField(o, "destruction_timeout_ms", 1, Integer.MAX_VALUE),
                 // The ledger holds the callback that exceeds the limit, so the capacity is one
                 // more; the last int is reserved for that increment rather than wrapping.
-                intField(o, "max_callbacks", 1, Integer.MAX_VALUE - 1),
+                intField(o, "max_callbacks", 1, MAX_MODE_CALLBACKS),
                 intField(o, "phase_slack_ms", 0, Integer.MAX_VALUE),
                 // Liveness sampling needs a positive divisor and nothing more; there is no
                 // supported upper bound to enforce.
@@ -449,8 +589,33 @@ final class RunConfig {
                 nullableRefresh(o, "required_refresh_hz"),
                 nullableInt(o, "required_rotation", 0, 3),
                 nullableInt(o, "required_brightness", 0, 255),
-                0);
+                0,
+                stringField(o, "mode", MODE_SF),
+                intFieldDefault(o, "seed", DEFAULT_SEED, 0, Integer.MAX_VALUE),
+                intFieldDefault(o, "work_units", DEFAULT_WORK_UNITS, 1, MAX_WORK_UNITS),
+                intFieldDefault(o, "target_duration_ms", DEFAULT_TARGET_DURATION_MS, 1,
+                        MAX_TARGET_DURATION_MS),
+                intFieldDefault(o, "worker_count", DEFAULT_WORKER_COUNT, 1, MAX_WORKER_COUNT),
+                intFieldDefault(o, "burst_period_cycles", 0, 0, MAX_BURST_PERIOD_CYCLES),
+                intFieldDefault(o, "burst_length_cycles", 0, 0, MAX_BURST_PERIOD_CYCLES),
+                intFieldDefault(o, "burst_work_units", 0, 0, MAX_WORK_UNITS),
+                intFieldDefault(o, "hwui_draw_ops", DEFAULT_HWUI_DRAW_OPS, 1, MAX_HWUI_DRAW_OPS),
+                stringField(o, "payload", PAYLOAD_LEGACY),
+                intFieldDefault(o, "coverage_permille", DEFAULT_COVERAGE_PERMILLE,
+                        MIN_COVERAGE_PERMILLE, MAX_COVERAGE_PERMILLE),
+                intFieldDefault(o, "mesh_grid", DEFAULT_MESH_GRID,
+                        MIN_MESH_GRID, MAX_MESH_GRID),
+                intFieldDefault(o, "instance_count", DEFAULT_INSTANCE_COUNT,
+                        MIN_INSTANCE_COUNT, MAX_INSTANCE_COUNT),
+                intFieldDefault(o, "shader_iterations", DEFAULT_SHADER_ITERATIONS,
+                        MIN_SHADER_ITERATIONS, MAX_SHADER_ITERATIONS),
+                intFieldDefault(o, "render_passes", DEFAULT_RENDER_PASSES,
+                        MIN_RENDER_PASSES, MAX_RENDER_PASSES),
+                intFieldDefault(o, "render_scale_permille", DEFAULT_RENDER_SCALE_PERMILLE,
+                        MIN_RENDER_SCALE_PERMILLE, MAX_RENDER_SCALE_PERMILLE),
+                booleanFieldDefault(o, "animate_transform", false));
         config.validate(buffersPerLayer);
+        config.validateModeFields();
         return config;
     }
 
@@ -461,6 +626,45 @@ final class RunConfig {
      */
     void validate(int buffersPerLayer) throws JSONException {
         int layerCount = layerCount();
+        if (MODE_SF.equals(mode)) {
+            int period = positions.length;
+            boolean positionEveryFrame = period > 1;
+            if (period > 1) {
+                for (int frame = 0; frame < period; frame++) {
+                    int next = (frame + 1) % period;
+                    boolean changed = false;
+                    for (int layer = 0; layer < layerCount; layer++) {
+                        if (positions[frame][layer][0] != positions[next][layer][0]
+                                || positions[frame][layer][1] != positions[next][layer][1]) {
+                            changed = true;
+                            break;
+                        }
+                    }
+                    if (!changed) {
+                        positionEveryFrame = false;
+                        break;
+                    }
+                }
+            }
+            boolean colorEveryFrame = buffersPerLayer > 1;
+            if (colorEveryFrame) {
+                for (int layer = 0; layer < layerCount && colorEveryFrame; layer++) {
+                    for (int buffer = 0; buffer < buffersPerLayer; buffer++) {
+                        int current = colors[layer * buffersPerLayer + buffer];
+                        int next = colors[layer * buffersPerLayer
+                                + (buffer + 1) % buffersPerLayer];
+                        if (current == next) {
+                            colorEveryFrame = false;
+                            break;
+                        }
+                    }
+                }
+            }
+            if (!positionEveryFrame && !colorEveryFrame) {
+                throw new JSONException("sf configuration is visually static: positions and buffers "
+                        + "must produce a visible change every vsync (including wraparound)");
+            }
+        }
         // The evidence names carry the identity plus a tail whose width depends on the repetition
         // count, so the bound is derived from that count instead of reserving a fixed number of
         // digits the configuration is then free to exceed.
@@ -482,11 +686,34 @@ final class RunConfig {
             throw new JSONException("colors_argb does not divide into " + layerCount
                     + " layers with " + buffersPerLayer + " buffers each");
         }
+        if (PAYLOAD_SF_COMPOSITE.equals(payload)) {
+            if (buffersPerLayer < 2) {
+                throw new JSONException("sf_composite requires at least 2 buffers per layer");
+            }
+            for (int layer = 0; layer < layerCount; layer++) {
+                boolean varied = false;
+                int first = colors[layer * buffersPerLayer];
+                for (int b = 1; b < buffersPerLayer; b++) {
+                    if (colors[layer * buffersPerLayer + b] != first) {
+                        varied = true;
+                        break;
+                    }
+                }
+                if (!varied) {
+                    throw new JSONException("sf_composite layer " + layer
+                            + " needs at least two visibly different buffers");
+                }
+            }
+        }
 
         long entries = (long) positions.length * layerCount;
         if (entries > maxPositionEntries) {
             throw new JSONException("positions x layers = " + entries
                     + " entries exceed max_position_entries " + maxPositionEntries);
+        }
+        if (!MODE_SF.equals(mode) && !MODE_HWUI.equals(mode)
+                && !MODE_APP.equals(mode) && !MODE_GAME.equals(mode)) {
+            throw new JSONException("unsupported mode " + bounded(mode, 64));
         }
 
         // Checked arithmetic: a product that wraps is not a large buffer, it is a rejected one.
@@ -637,6 +864,21 @@ final class RunConfig {
      * because the configuration alone cannot know the window size.
      */
     String boundsViolation(int parentWidthPx, int parentHeightPx) {
+        if (PAYLOAD_SF_COMPOSITE.equals(payload)) {
+            if (parentWidthPx <= 0 || parentHeightPx <= 0) {
+                return "parent surface has no size: " + parentWidthPx + "x" + parentHeightPx;
+            }
+            long destinationWidth = Math.round((double) parentWidthPx * coveragePermille / 1000.0);
+            long destinationHeight = Math.round((double) parentHeightPx * coveragePermille / 1000.0);
+            if (destinationWidth < 1L || destinationHeight < 1L
+                    || destinationWidth > parentWidthPx
+                    || destinationHeight > parentHeightPx) {
+                return "composite destination " + destinationWidth + "x" + destinationHeight
+                        + " does not fit parent surface " + parentWidthPx + "x"
+                        + parentHeightPx;
+            }
+            return null;
+        }
         for (int frame = 0; frame < positions.length; frame++) {
             for (int layer = 0; layer < layerCount(); layer++) {
                 int x = positions[frame][layer][0];
@@ -660,7 +902,157 @@ final class RunConfig {
                 destructionTimeoutMs, maxCallbacks, phaseSlackMs,
                 livenessPeriodDivisor, livenessMinPeriodMs, refreshHzTolerance, maxTotalBufferBytes,
                 maxPositionEntries, maxCampaignMs, maxInlineText, requiredDisplayId, requiredModeId,
-                requiredRefreshHz, requiredRotation, requiredBrightness, newRepetition);
+                requiredRefreshHz, requiredRotation, requiredBrightness, newRepetition, mode, seed,
+                workUnits, targetDurationMs, workerCount, burstPeriodCycles, burstLengthCycles,
+                burstWorkUnits, hwuiDrawOps, payload, coveragePermille, meshGrid, instanceCount,
+                shaderIterations, renderPasses, renderScalePermille, animateTransform);
+    }
+
+    private void validateModeFields() throws JSONException {
+        if (!KNOWN_PAYLOADS.contains(payload)) {
+            throw new JSONException("unknown payload '" + bounded(payload, 64) + "'");
+        }
+        boolean payloadAllowed;
+        if (MODE_SF.equals(mode)) {
+            payloadAllowed = PAYLOAD_LEGACY.equals(payload)
+                    || PAYLOAD_SF_COMPOSITE.equals(payload);
+        } else if (MODE_HWUI.equals(mode)) {
+            payloadAllowed = PAYLOAD_LEGACY.equals(payload)
+                    || PAYLOAD_HWUI_AGSL.equals(payload);
+        } else if (MODE_APP.equals(mode) || MODE_GAME.equals(mode)) {
+            payloadAllowed = PAYLOAD_LEGACY.equals(payload)
+                    || PAYLOAD_ENGINE_GLES3.equals(payload);
+        } else {
+            payloadAllowed = PAYLOAD_LEGACY.equals(payload);
+        }
+        if (!payloadAllowed) {
+            throw new JSONException("payload '" + payload + "' is not allowed in mode '"
+                    + bounded(mode, 64) + "'");
+        }
+        if (workerCount < 1 || workerCount > MAX_WORKER_COUNT) {
+            throw new JSONException("worker_count must be in [1, " + MAX_WORKER_COUNT + "]: "
+                    + workerCount);
+        }
+        if ((MODE_APP.equals(mode) || MODE_GAME.equals(mode)) && workerCount > workUnits) {
+            throw new JSONException("worker_count " + workerCount
+                    + " exceeds work_units " + workUnits);
+        }
+        boolean burstDisabled = burstPeriodCycles == 0 && burstLengthCycles == 0
+                && burstWorkUnits == 0;
+        if (!burstDisabled) {
+            if (burstPeriodCycles < 1 || burstPeriodCycles > MAX_BURST_PERIOD_CYCLES) {
+                throw new JSONException("burst_period_cycles must be 0 (disabled) or in [1, "
+                        + MAX_BURST_PERIOD_CYCLES + "]: " + burstPeriodCycles);
+            }
+            if (burstLengthCycles < 1 || burstLengthCycles > burstPeriodCycles) {
+                throw new JSONException("burst_length_cycles must be in [1, burst_period_cycles="
+                        + burstPeriodCycles + "]: " + burstLengthCycles);
+            }
+            if (burstWorkUnits < 1 || burstWorkUnits > MAX_WORK_UNITS) {
+                throw new JSONException("burst_work_units must be in [1, " + MAX_WORK_UNITS
+                        + "] when burst is enabled: " + burstWorkUnits);
+            }
+        }
+    }
+
+    int workerCount() {
+        return workerCount;
+    }
+
+    String mode() {
+        return mode;
+    }
+
+    int seed() {
+        return seed;
+    }
+
+    int workUnits() {
+        return workUnits;
+    }
+
+    int targetDurationMs() {
+        return targetDurationMs;
+    }
+
+    long targetDurationNanos() {
+        return (long) targetDurationMs * 1000000L;
+    }
+
+    int burstPeriodCycles() {
+        return burstPeriodCycles;
+    }
+
+    int burstLengthCycles() {
+        return burstLengthCycles;
+    }
+
+    int burstWorkUnits() {
+        return burstWorkUnits;
+    }
+
+    int hwuiDrawOps() {
+        return hwuiDrawOps;
+    }
+
+    String payload() {
+        return payload;
+    }
+
+    int coveragePermille() {
+        return coveragePermille;
+    }
+
+    int meshGrid() {
+        return meshGrid;
+    }
+
+    int instanceCount() {
+        return instanceCount;
+    }
+
+    int shaderIterations() {
+        return shaderIterations;
+    }
+
+    int renderPasses() {
+        return renderPasses;
+    }
+
+    int renderScalePermille() {
+        return renderScalePermille;
+    }
+
+    boolean animateTransform() {
+        return animateTransform;
+    }
+
+    boolean isSfComposite() {
+        return PAYLOAD_SF_COMPOSITE.equals(payload);
+    }
+
+    boolean isHwuiAgs() {
+        return PAYLOAD_HWUI_AGSL.equals(payload);
+    }
+
+    boolean isEngineGles() {
+        return PAYLOAD_ENGINE_GLES3.equals(payload);
+    }
+
+    boolean requiresRenderEvidence() {
+        return !PAYLOAD_LEGACY.equals(payload);
+    }
+
+    /** Work units for cycle {@code sequence}: base work, with the bounded periodic burst pattern. */
+    int workUnitsForCycle(long sequence) {
+        if (burstPeriodCycles <= 0) {
+            return workUnits;
+        }
+        long position = Math.floorMod(sequence, (long) burstPeriodCycles);
+        if (position < (long) burstLengthCycles) {
+            return burstWorkUnits;
+        }
+        return workUnits;
     }
 
     int schemaVersion() {
@@ -880,6 +1272,21 @@ final class RunConfig {
         return stem + CAMPAIGN_FILE_SUFFIX;
     }
 
+    /** Per-frame mode evidence rows (hwui/app/game); sf keeps the existing records file. */
+    static String modeFileName(String stem, int repetition) {
+        return stem + "-r" + repetition + "-mode.csv";
+    }
+
+    /** Per-cycle explicit-session rows (app/game). */
+    static String sessionFileName(String stem, int repetition) {
+        return stem + "-r" + repetition + "-sess.csv";
+    }
+
+    /** Per-callback render evidence for the new payloads. */
+    static String renderFileName(String stem, int repetition) {
+        return stem + "-r" + repetition + "-render.csv";
+    }
+
     /** Deterministic text form the hash is taken over; it carries every effective field. */
     private String canonical() {
         StringBuilder sb = new StringBuilder(256);
@@ -926,6 +1333,23 @@ final class RunConfig {
         sb.append(";required_refresh_hz=").append(requiredRefreshHz);
         sb.append(";required_rotation=").append(requiredRotation);
         sb.append(";required_brightness=").append(requiredBrightness);
+        sb.append(";mode=").append(mode);
+        sb.append(";seed=").append(seed);
+        sb.append(";work_units=").append(workUnits);
+        sb.append(";target_duration_ms=").append(targetDurationMs);
+        sb.append(";worker_count=").append(workerCount);
+        sb.append(";burst_period_cycles=").append(burstPeriodCycles);
+        sb.append(";burst_length_cycles=").append(burstLengthCycles);
+        sb.append(";burst_work_units=").append(burstWorkUnits);
+        sb.append(";hwui_draw_ops=").append(hwuiDrawOps);
+        sb.append(";payload=").append(payload);
+        sb.append(";coverage_permille=").append(coveragePermille);
+        sb.append(";mesh_grid=").append(meshGrid);
+        sb.append(";instance_count=").append(instanceCount);
+        sb.append(";shader_iterations=").append(shaderIterations);
+        sb.append(";render_passes=").append(renderPasses);
+        sb.append(";render_scale_permille=").append(renderScalePermille);
+        sb.append(";animate_transform=").append(animateTransform);
         return sb.toString();
     }
 
@@ -990,6 +1414,38 @@ final class RunConfig {
         }
     }
 
+    private static boolean booleanFieldDefault(JSONObject o, String key, boolean defaultValue)
+            throws JSONException {
+        if (!o.has(key)) {
+            return defaultValue;
+        }
+        return strictBoolean(o, key);
+    }
+
+    private static int intFieldDefault(JSONObject o, String key, int defaultValue, int min,
+            int max) throws JSONException {
+        if (!o.has(key)) {
+            return defaultValue;
+        }
+        int value = strictInt(o, key);
+        if (value < min || value > max) {
+            throw new JSONException(key + " must be within [" + min + ", " + max + "]: " + value);
+        }
+        return value;
+    }
+
+    private static String stringField(JSONObject o, String key, String defaultValue)
+            throws JSONException {
+        if (!o.has(key)) {
+            return defaultValue;
+        }
+        Object value = o.get(key);
+        if (!(value instanceof String)) {
+            throw new JSONException(key + " must be a string");
+        }
+        return (String) value;
+    }
+
     private static int intField(JSONObject o, String key, int min, int max) throws JSONException {
         int value = strictInt(o, key);
         if (value < min || value > max) {
@@ -1036,7 +1492,7 @@ final class RunConfig {
         if (o.isNull(key)) {
             return null;
         }
-        double value = o.getDouble(key);
+        double value = strictDouble(o, key);
         // A display rate is a positive finite number; no supported upper bound is enforced here.
         if (!Double.isFinite(value) || value <= 0.0d) {
             throw new JSONException(key + " must be a positive finite rate: " + value);
@@ -1046,11 +1502,35 @@ final class RunConfig {
 
     private static double doubleField(JSONObject o, String key, double min, double max)
             throws JSONException {
-        double value = o.getDouble(key);
+        double value = strictDouble(o, key);
         if (!Double.isFinite(value) || value < min || value > max) {
             throw new JSONException(key + " = " + value + " outside [" + min + ", " + max + "]");
         }
         return value;
+    }
+
+    private static String strictString(JSONObject o, String key) throws JSONException {
+        Object value = o.get(key);
+        if (!(value instanceof String)) {
+            throw new JSONException(key + " must be a string");
+        }
+        return (String) value;
+    }
+
+    private static boolean strictBoolean(JSONObject o, String key) throws JSONException {
+        Object value = o.get(key);
+        if (!(value instanceof Boolean)) {
+            throw new JSONException(key + " must be a boolean");
+        }
+        return (Boolean) value;
+    }
+
+    private static double strictDouble(JSONObject o, String key) throws JSONException {
+        Object value = o.get(key);
+        if (!(value instanceof Number)) {
+            throw new JSONException(key + " must be a number: " + value);
+        }
+        return ((Number) value).doubleValue();
     }
 
     private static int parseArgb(String value, int index) throws JSONException {

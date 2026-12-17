@@ -1,0 +1,169 @@
+{
+  "schema_version": 1,
+  "run_id": null,
+  "mode": "sf",
+  "seed": 1,
+  "work_units": 20000,
+  "target_duration_ms": 16,
+  "worker_count": 1,
+  "burst_period_cycles": 0,
+  "burst_length_cycles": 0,
+  "burst_work_units": 0,
+  "hwui_draw_ops": 600,
+  "payload": "sf_composite",
+  "coverage_permille": 1000,
+  "mesh_grid": 32,
+  "instance_count": 16,
+  "shader_iterations": 4,
+  "render_passes": 1,
+  "render_scale_permille": 1000,
+  "animate_transform": true,
+  "width_px": 512,
+  "height_px": 512,
+  "positions": [
+    [
+      [
+        0,
+        0
+      ],
+      [
+        0,
+        0
+      ],
+      [
+        0,
+        0
+      ],
+      [
+        0,
+        0
+      ],
+      [
+        0,
+        0
+      ],
+      [
+        0,
+        0
+      ],
+      [
+        0,
+        0
+      ],
+      [
+        0,
+        0
+      ],
+      [
+        0,
+        0
+      ],
+      [
+        0,
+        0
+      ],
+      [
+        0,
+        0
+      ],
+      [
+        0,
+        0
+      ],
+      [
+        0,
+        0
+      ],
+      [
+        0,
+        0
+      ],
+      [
+        0,
+        0
+      ],
+      [
+        0,
+        0
+      ]
+    ]
+  ],
+  "colors_argb": [
+    "#ff285078",
+    "#ffc83c28",
+    "#ff2f5b85",
+    "#ffc34539",
+    "#ff366692",
+    "#ffbe4e4a",
+    "#ff3d719f",
+    "#ffb9575b",
+    "#ff447cac",
+    "#ffb4606c",
+    "#ff4b87b9",
+    "#ffaf697d",
+    "#ff5292c6",
+    "#ffaa728e",
+    "#ff599dd3",
+    "#ffa57b9f",
+    "#ff60a8e0",
+    "#ffa084b0",
+    "#ff67b3ed",
+    "#ff9b8dc1",
+    "#ff6ebe82",
+    "#ff9696d2",
+    "#ff75c98f",
+    "#ff919fe3",
+    "#ff7cd49c",
+    "#ff8ca82c",
+    "#ff83dfa9",
+    "#ff87b13d",
+    "#ff8aeab6",
+    "#ff82ba4e",
+    "#ff9155c3",
+    "#ff7dc35f"
+  ],
+  "alpha": 0.5,
+  "opaque": false,
+  "z_order": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13,
+    14,
+    15
+  ],
+  "allow_overlap": true,
+  "warmup_ms": 5000,
+  "duration_ms": 30000,
+  "repetitions": 1,
+  "prepare_timeout_ms": 10000,
+  "callback_timeout_ms": 2000,
+  "drain_timeout_ms": 2000,
+  "reset_settle_ms": 1000,
+  "evidence_timeout_ms": 10000,
+  "destruction_timeout_ms": 20000,
+  "max_inline_text": 1024,
+  "max_callbacks": 10000,
+  "phase_slack_ms": 5000,
+  "liveness_period_divisor": 4,
+  "liveness_min_period_ms": 50,
+  "refresh_hz_tolerance": 0.5,
+  "max_total_buffer_bytes": 268435456,
+  "max_position_entries": 65536,
+  "max_campaign_ms": 3600000,
+  "required_display_id": null,
+  "required_mode_id": null,
+  "required_refresh_hz": null,
+  "required_rotation": null,
+  "required_brightness": null
+}

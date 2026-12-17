@@ -34,15 +34,19 @@ final class LayerScene implements AutoCloseable {
 
     private final RunConfig config;
     private final BufferBank bank;
+    private final int displayWidth;
+    private final int displayHeight;
     private final SurfaceControl[] layers;
 
     private boolean created;
     private boolean released;
     private CompletableFuture<Void> detach;
 
-    LayerScene(RunConfig config, BufferBank bank) {
+    LayerScene(RunConfig config, BufferBank bank, int displayWidth, int displayHeight) {
         this.config = config;
         this.bank = bank;
+        this.displayWidth = displayWidth;
+        this.displayHeight = displayHeight;
         this.layers = new SurfaceControl[config.layerCount()];
     }
 
@@ -75,6 +79,9 @@ final class LayerScene implements AutoCloseable {
                         config.positionY(0L, layer));
                 transaction.setBuffer(child, bank.buffer(0L, layer));
             }
+            if (config.isSfComposite()) {
+                applyCompositeFrame(transaction, 0L, displayWidth, displayHeight);
+            }
             transaction.apply();
         } finally {
             transaction.close();
@@ -92,10 +99,14 @@ final class LayerScene implements AutoCloseable {
         }
         SurfaceControl.Transaction transaction = new SurfaceControl.Transaction();
         try {
-            for (int layer = 0; layer < layers.length; layer++) {
-                transaction.setPosition(layers[layer], config.positionX(frameIndex, layer),
-                        config.positionY(frameIndex, layer));
-                transaction.setBuffer(layers[layer], bank.buffer(frameIndex, layer));
+            if (config.isSfComposite()) {
+                applyCompositeFrame(transaction, frameIndex, displayWidth, displayHeight);
+            } else {
+                for (int layer = 0; layer < layers.length; layer++) {
+                    transaction.setPosition(layers[layer], config.positionX(frameIndex, layer),
+                            config.positionY(frameIndex, layer));
+                    transaction.setBuffer(layers[layer], bank.buffer(frameIndex, layer));
+                }
             }
             transaction.setFrameTimeline(vsyncId);
         } catch (RuntimeException e) {
@@ -103,6 +114,40 @@ final class LayerScene implements AutoCloseable {
             throw e;
         }
         return transaction;
+    }
+
+    /**
+     * Applies the sf_composite geometry: coverage-scaled layers, bounded deterministic movement,
+     * alpha, and alternating prepared buffers. Display dimensions are those resolved at run start.
+     */
+    void applyCompositeFrame(SurfaceControl.Transaction transaction, long sequence,
+            int displayWidth, int displayHeight) {
+        if (displayWidth <= 0 || displayHeight <= 0) {
+            throw new IllegalStateException("composite display size is invalid: "
+                    + displayWidth + "x" + displayHeight);
+        }
+        float coverage = config.coveragePermille() / 1000f;
+        float scaleX = (float) displayWidth * coverage / config.widthPx();
+        float scaleY = (float) displayHeight * coverage / config.heightPx();
+        float destinationWidth = config.widthPx() * scaleX;
+        float destinationHeight = config.heightPx() * scaleY;
+        float spanX = Math.max(0f, displayWidth - destinationWidth);
+        float spanY = Math.max(0f, displayHeight - destinationHeight);
+        for (int layer = 0; layer < layers.length; layer++) {
+            transaction.setScale(layers[layer], scaleX, scaleY);
+            transaction.setAlpha(layers[layer], config.alpha());
+            float x = 0f;
+            float y = 0f;
+            if (config.animateTransform()) {
+                int phaseX = (int) Math.floorMod(sequence + (long) layer * 7L, 64L);
+                int phaseY = (int) Math.floorMod(sequence * 3L + (long) layer * 11L, 64L);
+                x = spanX * phaseX / 63f;
+                y = spanY * phaseY / 63f;
+            }
+            transaction.setPosition(layers[layer], x, y);
+            long bufferFrame = config.animateTransform() ? sequence : 0L;
+            transaction.setBuffer(layers[layer], bank.buffer(bufferFrame, layer));
+        }
     }
 
     /**

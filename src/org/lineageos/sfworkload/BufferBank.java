@@ -131,7 +131,12 @@ final class BufferBank implements AutoCloseable {
         // render fence of an unpositioned node would still prove nothing about the declared fill.
         node.setPosition(0, 0, width, height);
         RecordingCanvas canvas = node.beginRecording(width, height);
-        canvas.drawColor(config.color(layer, index));
+        if (config.isSfComposite()) {
+            ScenePattern.record(canvas, width, height, layer, index, config.seed(),
+                    config.color(layer, index));
+        } else {
+            canvas.drawColor(config.color(layer, index));
+        }
         node.endRecording();
         nodes[layer][index] = node;
 

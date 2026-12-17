@@ -16,6 +16,7 @@ import android.os.Looper;
 import android.os.PowerManager;
 import android.provider.Settings;
 import android.view.Display;
+import android.view.Surface;
 import android.view.SurfaceControl;
 import android.view.SurfaceHolder;
 import android.view.SurfaceView;
@@ -26,6 +27,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
 /**
@@ -44,9 +46,18 @@ import java.util.concurrent.atomic.AtomicReference;
 public final class WorkloadActivity extends Activity
         implements SurfaceHolder.Callback, DisplayManager.DisplayListener {
 
+    static final String EXTRA_MODE = "mode";
+    static final String EXTRA_PAYLOAD = "payload";
+
     private SurfaceView surfaceView;
+    private ModeWorkloadView modeView;
+    private ModeRun modeRun;
+    private ModeEvidence modeEvidence;
+    private String mode = RunConfig.MODE_SF;
+    private CompletableFuture<Void> modeTeardown;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private final AtomicBoolean surfaceReady = new AtomicBoolean(false);
+    private final AtomicInteger surfaceGeneration = new AtomicInteger(0);
     private final AtomicReference<LayerScene> scene = new AtomicReference<>();
     private final AtomicReference<String> environmentChange = new AtomicReference<>();
     private volatile VsyncLoop loop;
@@ -66,21 +77,47 @@ public final class WorkloadActivity extends Activity
         super.onCreate(savedInstanceState);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
 
-        surfaceView = new SurfaceView(this);
-        surfaceView.setKeepScreenOn(true);
-        surfaceView.getHolder().addCallback(this);
+        String requestedMode = getIntent() == null ? null
+                : getIntent().getStringExtra(EXTRA_MODE);
+        if (requestedMode != null && !requestedMode.isEmpty()) {
+            mode = requestedMode;
+        }
+        String requestedPayload = getIntent() == null ? null
+                : getIntent().getStringExtra(EXTRA_PAYLOAD);
+        if (RunConfig.MODE_SF.equals(mode)
+                || RunConfig.PAYLOAD_ENGINE_GLES3.equals(requestedPayload)) {
+            surfaceView = new SurfaceView(this);
+            surfaceView.setKeepScreenOn(true);
+            surfaceView.getHolder().addCallback(this);
 
-        setContentView(surfaceView, new ViewGroup.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+            setContentView(surfaceView, new ViewGroup.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        } else {
+            modeView = new ModeWorkloadView(this);
+            modeView.setKeepScreenOn(true);
+            setContentView(modeView, new ViewGroup.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        }
+    }
+
+    Surface engineSurface() {
+        SurfaceView view = surfaceView;
+        return view == null ? null : view.getHolder().getSurface();
+    }
+
+    int surfaceGeneration() {
+        return surfaceGeneration.get();
     }
 
     @Override
     public void surfaceCreated(SurfaceHolder holder) {
+        surfaceGeneration.incrementAndGet();
         surfaceReady.set(true);
     }
 
     @Override
     public void surfaceChanged(SurfaceHolder holder, int format, int width, int height) {
+        surfaceGeneration.incrementAndGet();
         surfaceReady.set(true);
         if (loop != null && loop.isRunning()) {
             environmentChange.compareAndSet(null,
@@ -143,6 +180,23 @@ public final class WorkloadActivity extends Activity
     @Override
     protected void onDestroy() {
         try {
+            ModeRun currentRun = modeRun;
+            if (currentRun != null) {
+                boolean wasRunning = currentRun.isRunning();
+                String modeError = currentRun.destroy();
+                if (modeError != null) {
+                    teardownFailure = teardownFailure == null ? modeError
+                            : teardownFailure + "; " + modeError;
+                }
+                if (wasRunning) {
+                    destroyedWithOwnedScene = true;
+                    if (!teardownAcknowledged) {
+                        teardownFailure = teardownFailure == null
+                                ? "destroyed with an active mode run: teardown was not acknowledged"
+                                : teardownFailure;
+                    }
+                }
+            }
             unregisterDisplayListener();
             LayerScene current = scene.getAndSet(null);
             if (current != null) {
@@ -196,6 +250,9 @@ public final class WorkloadActivity extends Activity
             b.putInt("display_state", display.getState());
             b.putInt("rotation", display.getRotation());
             b.putFloat("refresh_hz", display.getRefreshRate());
+            long refreshPeriodNs = display.getRefreshRate() > 0f
+                    ? Math.round(1_000_000_000.0 / display.getRefreshRate()) : -1L;
+            b.putLong("refresh_period_ns", refreshPeriodNs);
             b.putBoolean("display_valid", display.isValid());
             if (mode != null) {
                 b.putInt("mode_id", mode.getModeId());
@@ -274,6 +331,9 @@ public final class WorkloadActivity extends Activity
         teardownReason = null;
         teardownAcknowledged = false;
         destroyedWithOwnedScene = false;
+        modeTeardown = null;
+        modeRun = null;
+        modeEvidence = null;
         // The environment the numbers belong to is frozen before anything is created: the initial
         // and final facts are reported separately, and a display that leaves can still be named.
         initialFacts = describeDisplay();
@@ -293,8 +353,14 @@ public final class WorkloadActivity extends Activity
             return failed;
         }
 
+        if (!RunConfig.MODE_SF.equals(config.mode())) {
+            return startModeRun(config, ledger, submissionStopped);
+        }
+
         SurfaceControl parent = surfaceView.getSurfaceControl();
-        LayerScene created = new LayerScene(config, bank);
+        Rect surfaceFrame = surfaceView.getHolder().getSurfaceFrame();
+        LayerScene created = new LayerScene(config, bank, surfaceFrame.width(),
+                surfaceFrame.height());
         // Ownership is registered before create(), so a scene that fails half-way is still cleaned
         // up by the caller's teardown rather than leaked.
         scene.set(created);
@@ -307,11 +373,45 @@ public final class WorkloadActivity extends Activity
         }
 
         CompletableFuture<Bundle> result = new CompletableFuture<>();
+        ModeEvidence compositeEvidence = null;
+        if (config.isSfComposite()) {
+            long rowBudget = (long) config.maxCallbacks() * 4L + 128L;
+            compositeEvidence = new ModeEvidence(
+                    (int) Math.min(rowBudget, Integer.MAX_VALUE - 16L));
+            modeEvidence = compositeEvidence;
+        }
         VsyncLoop newLoop = new VsyncLoop(config, created, ledger, getMainExecutor(), result,
-                this::runFacts, submissionStopped);
+                this::runFacts, submissionStopped, compositeEvidence, this::surfaceGeneration);
         loop = newLoop;
         newLoop.start();
         return result;
+    }
+
+    /** Starts the Choreographer/View workload for hwui, app or game mode. */
+    private CompletableFuture<Bundle> startModeRun(RunConfig config, RunLedger ledger,
+            Runnable submissionStopped) {
+        DisplayManager manager = getSystemService(DisplayManager.class);
+        if (manager != null) {
+            displayManager = manager;
+            manager.registerDisplayListener(this, mainHandler);
+        }
+        long rowBudget = (long) config.maxCallbacks() * 4L + 128L;
+        int modeRows = (int) Math.min(rowBudget, Integer.MAX_VALUE - 16L);
+        modeEvidence = new ModeEvidence(modeRows);
+        ModeWorkloadView modeViewForRun = config.isEngineGles() ? null : modeView;
+        if (modeViewForRun != null) {
+            modeViewForRun.configure(config);
+        }
+        CompletableFuture<Bundle> result = new CompletableFuture<>();
+        ModeRun run = new ModeRun(this, config, ledger, modeEvidence, modeViewForRun, result,
+                this::runFacts, submissionStopped);
+        modeRun = run;
+        run.start();
+        return result;
+    }
+
+    ModeEvidence modeEvidence() {
+        return modeEvidence;
     }
 
     /**
@@ -323,6 +423,9 @@ public final class WorkloadActivity extends Activity
      */
     CompletableFuture<Void> stopRun(String reason) {
         stopLoop(reason);
+        if (!RunConfig.MODE_SF.equals(mode)) {
+            return stopModeRun(reason);
+        }
         CompletableFuture<Void> pending = teardown;
         if (pending != null) {
             return pending;
@@ -372,13 +475,58 @@ public final class WorkloadActivity extends Activity
 
     boolean isRunning() {
         VsyncLoop current = loop;
-        return current != null && current.isRunning();
+        if (current != null && current.isRunning()) {
+            return true;
+        }
+        ModeRun modeCurrent = modeRun;
+        return modeCurrent != null && modeCurrent.isRunning();
+    }
+
+    private CompletableFuture<Void> stopModeRun(String reason) {
+        CompletableFuture<Void> pending = modeTeardown;
+        if (pending != null) {
+            return pending;
+        }
+        teardownReason = reason;
+        if (destroyedWithOwnedScene) {
+            CompletableFuture<Void> released = new CompletableFuture<>();
+            String failure = teardownFailure != null ? teardownFailure
+                    : "mode run was destroyed before its teardown was acknowledged";
+            teardownFailure = failure;
+            teardownAcknowledged = false;
+            released.completeExceptionally(new IllegalStateException(failure));
+            modeTeardown = released;
+            return released;
+        }
+        ModeRun run = modeRun;
+        if (run == null) {
+            teardownAcknowledged = true;
+            return CompletableFuture.completedFuture(null);
+        }
+        unregisterDisplayListener();
+        CompletableFuture<Void> stopping = run.stopForTeardown(reason);
+        CompletableFuture<Void> reported = stopping.whenComplete((ignored, error) -> {
+            if (error == null) {
+                teardownAcknowledged = true;
+                teardownFailure = null;
+            } else {
+                teardownAcknowledged = false;
+                teardownFailure = String.valueOf(error.getCause() == null ? error
+                        : error.getCause());
+            }
+        });
+        modeTeardown = reported;
+        return reported;
     }
 
     private void stopLoop(String reason) {
         VsyncLoop current = loop;
         if (current != null && current.isRunning()) {
             current.stop(reason);
+        }
+        ModeRun modeCurrent = modeRun;
+        if (modeCurrent != null && modeCurrent.isRunning()) {
+            modeCurrent.stopFromActivity(reason);
         }
     }
 
@@ -409,15 +557,41 @@ public final class WorkloadActivity extends Activity
         if (config.layerCount() < 1) {
             return "configuration has no layers";
         }
-        String required = checkRequired(config, display);
+        String required = checkRequired(config, display,
+                RunConfig.MODE_SF.equals(config.mode()) || config.isEngineGles());
         if (required != null) {
             return required;
         }
-        Rect frame = surfaceView.getHolder().getSurfaceFrame();
-        return config.boundsViolation(frame.width(), frame.height());
+        if (RunConfig.MODE_SF.equals(config.mode())) {
+            Rect frame = surfaceView.getHolder().getSurfaceFrame();
+            return config.boundsViolation(frame.width(), frame.height());
+        }
+        if (config.isEngineGles()) {
+            SurfaceView view = surfaceView;
+            if (view == null) {
+                return "the engine SurfaceView is not created";
+            }
+            if (!view.isAttachedToWindow()
+                    || view.getHolder().getSurfaceFrame().width() <= 0
+                    || view.getHolder().getSurfaceFrame().height() <= 0) {
+                return "the engine SurfaceView is not attached or has not been laid out";
+            }
+            Surface surface = view.getHolder().getSurface();
+            if (surface == null || !surface.isValid()) {
+                return "the engine SurfaceView has no valid Surface";
+            }
+            return null;
+        }
+        if (modeView == null) {
+            return "the mode workload view is not created";
+        }
+        if (!modeView.isAttachedToWindow() || modeView.getWidth() <= 0 || modeView.getHeight() <= 0) {
+            return "the mode workload view is not attached or has not been laid out";
+        }
+        return null;
     }
 
-    private String checkRequired(RunConfig config, Display display) {
+    private String checkRequired(RunConfig config, Display display, boolean isSurfaceMode) {
         if (config.requiredDisplayId() != null
                 && config.requiredDisplayId() != display.getDisplayId()) {
             return "display " + display.getDisplayId() + " is not the required "
@@ -449,12 +623,14 @@ public final class WorkloadActivity extends Activity
                         + " (the setting is checked, not the emitted panel luminance)";
             }
         }
-        if (!surfaceReady.get()) {
-            return "the SurfaceView surface is not ready yet";
-        }
-        SurfaceControl parent = surfaceView.getSurfaceControl();
-        if (parent == null || !parent.isValid()) {
-            return "the SurfaceView has no valid SurfaceControl";
+        if (isSurfaceMode) {
+            if (!surfaceReady.get()) {
+                return "the SurfaceView surface is not ready yet";
+            }
+            SurfaceControl parent = surfaceView.getSurfaceControl();
+            if (parent == null || !parent.isValid()) {
+                return "the SurfaceView has no valid SurfaceControl";
+            }
         }
         return null;
     }
