@@ -18,6 +18,8 @@
   "render_passes": 1,
   "render_scale_permille": 1000,
   "animate_transform": false,
+  "forest_branch_count": 4,
+  "forest_shadow_map_px": 1024,
   "width_px": 128,
   "height_px": 128,
   "positions": [[[0, 0]], [[1, 0]]],

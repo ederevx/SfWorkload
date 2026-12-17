@@ -115,7 +115,9 @@ final class RunConfig {
             "shader_iterations",
             "render_passes",
             "render_scale_permille",
-            "animate_transform"));
+            "animate_transform",
+            "forest_branch_count",
+            "forest_shadow_map_px"));
 
     static final String MODE_SF = "sf";
     static final String MODE_HWUI = "hwui";
@@ -125,8 +127,10 @@ final class RunConfig {
     static final String PAYLOAD_SF_COMPOSITE = "sf_composite";
     static final String PAYLOAD_HWUI_AGSL = "hwui_agsl";
     static final String PAYLOAD_ENGINE_GLES3 = "engine_gles3";
+    static final String PAYLOAD_FOREST_GLES3 = "forest_gles3";
     private static final Set<String> KNOWN_PAYLOADS = Set.of(PAYLOAD_LEGACY,
-            PAYLOAD_SF_COMPOSITE, PAYLOAD_HWUI_AGSL, PAYLOAD_ENGINE_GLES3);
+            PAYLOAD_SF_COMPOSITE, PAYLOAD_HWUI_AGSL, PAYLOAD_ENGINE_GLES3,
+            PAYLOAD_FOREST_GLES3);
     static final String PACKAGE_NORMAL = "org.lineageos.sfworkload";
     static final String PACKAGE_GAME = "org.lineageos.sfworkload.game";
 
@@ -158,6 +162,24 @@ final class RunConfig {
     private static final int MAX_RENDER_PASSES = 8;
     private static final int MIN_RENDER_SCALE_PERMILLE = 250;
     private static final int MAX_RENDER_SCALE_PERMILLE = 1000;
+    private static final int DEFAULT_FOREST_BRANCH_COUNT = 4;
+    private static final int MIN_FOREST_BRANCH_COUNT = 2;
+    private static final int MAX_FOREST_BRANCH_COUNT = 8;
+    private static final int DEFAULT_FOREST_SHADOW_MAP_PX = 1024;
+    private static final int MIN_FOREST_SHADOW_MAP_PX = 256;
+    private static final int MAX_FOREST_SHADOW_MAP_PX = 2048;
+    private static final int MIN_FOREST_RENDER_PASSES = 2;
+    private static final int MIN_FOREST_INSTANCE_COUNT = 4;
+    /** Draws per frame: shadow (terrain, wood, foliage) + per color pass (terrain, wood,
+     *  foliage cutout, sky, foliage fringe) + post. */
+    static final int FOREST_SHADOW_DRAWS = 3;
+    static final int FOREST_COLOR_DRAWS = 5;
+    static final int FOREST_POST_DRAWS = 1;
+
+    static int forestDrawCallsPerFrame(int renderPasses) {
+        return FOREST_SHADOW_DRAWS + FOREST_COLOR_DRAWS * (renderPasses - 1)
+                + FOREST_POST_DRAWS;
+    }
     /** Upper bound for per-callback evidence rows; keeps frame+metric+session buffers bounded. */
     private static final int MAX_MODE_CALLBACKS = 20000;
     private static final int MAX_EVIDENCE_SUFFIX_BYTES = Math.max(
@@ -320,6 +342,8 @@ final class RunConfig {
     private final int renderPasses;
     private final int renderScalePermille;
     private final boolean animateTransform;
+    private final int forestBranchCount;
+    private final int forestShadowMapPx;
 
     private RunConfig(int schemaVersion, String runId, int widthPx, int heightPx,
             int[][][] positions, int[] colors, float alpha, boolean opaque, int[] zOrder,
@@ -334,7 +358,7 @@ final class RunConfig {
             int workerCount, int burstPeriodCycles, int burstLengthCycles, int burstWorkUnits,
             int hwuiDrawOps, String payload, int coveragePermille, int meshGrid, int instanceCount,
             int shaderIterations, int renderPasses, int renderScalePermille,
-            boolean animateTransform) {
+            boolean animateTransform, int forestBranchCount, int forestShadowMapPx) {
         this.schemaVersion = schemaVersion;
         this.runId = runId;
         this.widthPx = widthPx;
@@ -386,6 +410,8 @@ final class RunConfig {
         this.renderPasses = renderPasses;
         this.renderScalePermille = renderScalePermille;
         this.animateTransform = animateTransform;
+        this.forestBranchCount = forestBranchCount;
+        this.forestShadowMapPx = forestShadowMapPx;
         // Before the hash: the bound is part of the canonical text, so a value computed later would
         // be hashed as zero while being reported as its real value.
         this.campaignBudgetMs = campaignBudgetOrOverflow();
@@ -613,7 +639,11 @@ final class RunConfig {
                         MIN_RENDER_PASSES, MAX_RENDER_PASSES),
                 intFieldDefault(o, "render_scale_permille", DEFAULT_RENDER_SCALE_PERMILLE,
                         MIN_RENDER_SCALE_PERMILLE, MAX_RENDER_SCALE_PERMILLE),
-                booleanFieldDefault(o, "animate_transform", false));
+                booleanFieldDefault(o, "animate_transform", false),
+                intFieldDefault(o, "forest_branch_count", DEFAULT_FOREST_BRANCH_COUNT,
+                        MIN_FOREST_BRANCH_COUNT, MAX_FOREST_BRANCH_COUNT),
+                intFieldDefault(o, "forest_shadow_map_px", DEFAULT_FOREST_SHADOW_MAP_PX,
+                        MIN_FOREST_SHADOW_MAP_PX, MAX_FOREST_SHADOW_MAP_PX));
         config.validate(buffersPerLayer);
         config.validateModeFields();
         return config;
@@ -905,7 +935,8 @@ final class RunConfig {
                 requiredRefreshHz, requiredRotation, requiredBrightness, newRepetition, mode, seed,
                 workUnits, targetDurationMs, workerCount, burstPeriodCycles, burstLengthCycles,
                 burstWorkUnits, hwuiDrawOps, payload, coveragePermille, meshGrid, instanceCount,
-                shaderIterations, renderPasses, renderScalePermille, animateTransform);
+                shaderIterations, renderPasses, renderScalePermille, animateTransform,
+                forestBranchCount, forestShadowMapPx);
     }
 
     private void validateModeFields() throws JSONException {
@@ -921,13 +952,36 @@ final class RunConfig {
                     || PAYLOAD_HWUI_AGSL.equals(payload);
         } else if (MODE_APP.equals(mode) || MODE_GAME.equals(mode)) {
             payloadAllowed = PAYLOAD_LEGACY.equals(payload)
-                    || PAYLOAD_ENGINE_GLES3.equals(payload);
+                    || PAYLOAD_ENGINE_GLES3.equals(payload)
+                    || PAYLOAD_FOREST_GLES3.equals(payload);
         } else {
             payloadAllowed = PAYLOAD_LEGACY.equals(payload);
         }
         if (!payloadAllowed) {
             throw new JSONException("payload '" + payload + "' is not allowed in mode '"
                     + bounded(mode, 64) + "'");
+        }
+        if (PAYLOAD_FOREST_GLES3.equals(payload)) {
+            if (renderPasses < MIN_FOREST_RENDER_PASSES) {
+                throw new JSONException("forest_gles3 requires render_passes >= "
+                        + MIN_FOREST_RENDER_PASSES + " (shadow pass + color pass): "
+                        + renderPasses);
+            }
+            if (instanceCount < MIN_FOREST_INSTANCE_COUNT) {
+                throw new JSONException("forest_gles3 requires instance_count >= "
+                        + MIN_FOREST_INSTANCE_COUNT + " trees: " + instanceCount);
+            }
+            if (Integer.bitCount(forestShadowMapPx) != 1) {
+                throw new JSONException("forest_shadow_map_px must be a power of two: "
+                        + forestShadowMapPx);
+            }
+        } else if (forestBranchCount != DEFAULT_FOREST_BRANCH_COUNT
+                || forestShadowMapPx != DEFAULT_FOREST_SHADOW_MAP_PX) {
+            // Not part of the canonical text for other payloads, so a non-default value would be an
+            // unhashed, ineffective setting; reject instead of ignoring it.
+            throw new JSONException("forest_branch_count/forest_shadow_map_px apply only to payload "
+                    + PAYLOAD_FOREST_GLES3 + " and must keep their defaults ("
+                    + DEFAULT_FOREST_BRANCH_COUNT + ", " + DEFAULT_FOREST_SHADOW_MAP_PX + ")");
         }
         if (workerCount < 1 || workerCount > MAX_WORKER_COUNT) {
             throw new JSONException("worker_count must be in [1, " + MAX_WORKER_COUNT + "]: "
@@ -1027,6 +1081,14 @@ final class RunConfig {
         return animateTransform;
     }
 
+    int forestBranchCount() {
+        return forestBranchCount;
+    }
+
+    int forestShadowMapPx() {
+        return forestShadowMapPx;
+    }
+
     boolean isSfComposite() {
         return PAYLOAD_SF_COMPOSITE.equals(payload);
     }
@@ -1037,6 +1099,19 @@ final class RunConfig {
 
     boolean isEngineGles() {
         return PAYLOAD_ENGINE_GLES3.equals(payload);
+    }
+
+    boolean isForestGles() {
+        return PAYLOAD_FOREST_GLES3.equals(payload);
+    }
+
+    /** Payloads rendered by the worker-0 EGL engine path (SurfaceView, geometry barrier, swap). */
+    boolean isEnginePayload() {
+        return isEngineGles() || isForestGles();
+    }
+
+    static boolean isEnginePayloadName(String payload) {
+        return PAYLOAD_ENGINE_GLES3.equals(payload) || PAYLOAD_FOREST_GLES3.equals(payload);
     }
 
     boolean requiresRenderEvidence() {
@@ -1350,6 +1425,12 @@ final class RunConfig {
         sb.append(";render_passes=").append(renderPasses);
         sb.append(";render_scale_permille=").append(renderScalePermille);
         sb.append(";animate_transform=").append(animateTransform);
+        if (PAYLOAD_FOREST_GLES3.equals(payload)) {
+            // Appended only for the forest payload so every pre-existing configuration keeps its
+            // exact canonical text and config_hash; other payloads are forced to the defaults.
+            sb.append(";forest_branch_count=").append(forestBranchCount);
+            sb.append(";forest_shadow_map_px=").append(forestShadowMapPx);
+        }
         return sb.toString();
     }
 

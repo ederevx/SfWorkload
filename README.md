@@ -16,6 +16,10 @@ permissions.
   on persistent owned worker threads. `payload=engine_gles3` runs an
   EGL/GLES3 renderer owned by worker 0 with worker-generated instance data,
   depth-tested indexed draws, two reusable RGBA8 FBOs, and a final window pass.
+  `payload=forest_gles3` adds a genuine 3D forest workload: heightfield terrain,
+  instanced trees with trunks/branches and foliage clusters, PBR-style
+  metallic/roughness lighting with a shadow-map depth pass, procedural sky and
+  fog, and multi-pass post-processing, with medium/heavy presets.
 
 `game` uses the separate `org.lineageos.sfworkload.game` package with
 `android:appCategory="game"`; the two APKs share the same DEX and assets and

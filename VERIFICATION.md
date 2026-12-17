@@ -1,5 +1,57 @@
 # Verification and handoff
 
+## Actual build and static verification results (2026-12-17, build10 / forest3d-revise-20261217-1)
+
+Added the `forest_gles3` payload for `app`/`game` with bounded
+`forest_branch_count` (2..8, default 4) and `forest_shadow_map_px` (256..2048
+power of two, default 1024), four presets (`app/game-forest-medium/heavy`),
+versionCode 39 / versionName 19, forest campaign summary keys, exact forest
+draw/instance validation, and static/geometry/shader checks. No device
+execution was performed.
+
+Build command (successful, exit 0; log `/home/ederevx/roms/lineage-24-4-19/logs/build10.log`,
+sha256 `c1abdf58133f8b1997501a1032159817e55597056946d2d04a7ca7421b0195ec`):
+`cd /home/ederevx/roms/lineage-24-4-19 && source build/envsetup.sh && lunch lineage_dumpling-cp2a-user && m OnePlusSfWorkload OnePlusSfWorkloadGame -j32`
+
+Output APKs:
+
+- normal: `/home/ederevx/roms/lineage-24-4-19/out/target/product/dumpling/system_ext/app/OnePlusSfWorkload/OnePlusSfWorkload.apk`
+  - size 209188 bytes
+  - SHA-256 `bf56c1b04ac13a69004236564f521e6bffcd5a1b459e58923735758e553abfad`
+- game: `/home/ederevx/roms/lineage-24-4-19/out/target/product/dumpling/system_ext/app/OnePlusSfWorkloadGame/OnePlusSfWorkloadGame.apk`
+  - size 209188 bytes
+  - SHA-256 `6d9e2b209838da33415189d4e3f1bc76d0ad25bc027e99af34bbad046ab9ca28`
+
+Verified via `aapt2 dump badging` / `dump xmltree`, `apksigner verify --print-certs`,
+and Python zip inspection (transcript `/home/ederevx/roms/lineage-24-4-19/logs/build10-verify.txt`):
+
+- packages `org.lineageos.sfworkload` and `org.lineageos.sfworkload.game`,
+  versionCode 39, versionName 19, no `uses-permission`, game
+  `android:appCategory=0` (`CATEGORY_GAME`), hardware accelerated Activity
+  and instrumentation targets preserved.
+- Both V3.0-signed APKs share certificate SHA-256
+  `ae92b1f0ec7d317cf923b48c9965f0f580019e0605f55ddc65c33ac21460bf37`.
+- Both packaged `assets/default-run.json` files byte-match the source asset.
+- Both `classes.dex` files are byte-identical, SHA-256
+  `ad8fe7cc2f69b63c3896972de85f3205c3f26e83d7298c1a04f74f60527dec33`; DEX
+  strings contain `forest_gles3`, `ForestRenderer`, `glDrawElementsInstanced`,
+  `glVertexAttribDivisor`, and `sampler2DShadow`, and contain neither
+  `glReadPixels` nor `glFinish`.
+
+Static and host verification:
+
+- `python3 -I tests/static_verify.py` → `OK: 29 presets, render schema, AGSL,
+  engine, forest, worker ownership, allowlists` (source and module copy).
+- `tests/ForestMeshSmoke.java` → `OK: forest mesh/shader smoke (48 meshes, 4
+  tree counts, 12 shader sources)`.
+- All 12 GLSL ES 3.00 sources passed `glslangValidator` 11.0.0 validation
+  (prebuilt at `prebuilts/android-emulator/linux-x86_64/lib64/vulkan/glslangValidator`,
+  copied to `/tmp/forest-smoke/glslangValidator` and made executable).
+- Full host `javac` against `prebuilts/sdk/current/public/android.jar` compiled
+  all source files (33 classes) with no errors.
+- `adpf-workload-temp` module copy reconciled with source (`diff -qr -x .git`
+  empty before build).
+
 ## Actual build and static verification results (2026-12-16, build9)
 
 Build command (successful, exit 0; log .tmp/adpf-workload-20261216/build-logs/build9.log, sha256 36a1dea0d6957628f492d6ab0de6bd1a1b166f2968ccee7fc776080f83450f86):

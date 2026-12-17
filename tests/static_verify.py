@@ -12,8 +12,8 @@ KNOWN = set(DEFAULT)
 PAYLOAD_MATRIX = {
     "sf": {"legacy", "sf_composite"},
     "hwui": {"legacy", "hwui_agsl"},
-    "app": {"legacy", "engine_gles3"},
-    "game": {"legacy", "engine_gles3"},
+    "app": {"legacy", "engine_gles3", "forest_gles3"},
+    "game": {"legacy", "engine_gles3", "forest_gles3"},
 }
 RANGES = {
     "coverage_permille": (100, 1000),
@@ -24,6 +24,8 @@ RANGES = {
     "render_scale_permille": (250, 1000),
     "worker_count": (1, 4),
     "max_callbacks": (1, 20000),
+    "forest_branch_count": (2, 8),
+    "forest_shadow_map_px": (256, 2048),
 }
 RENDER_HEADER = (
     "sequence,phase,measured,payload,producer_tid,surface_generation,render_start_ns,"
@@ -48,6 +50,30 @@ EXPECTED_PRESETS = {
     "game-gles3-heavy.json": ("game", "engine_gles3", {
         "worker_count": 3, "mesh_grid": 64, "instance_count": 32,
         "shader_iterations": 8, "render_passes": 3, "render_scale_permille": 1000,
+    }),
+    "app-forest-medium.json": ("app", "forest_gles3", {
+        "worker_count": 2, "mesh_grid": 48, "instance_count": 48,
+        "shader_iterations": 4, "render_passes": 3, "render_scale_permille": 750,
+        "forest_branch_count": 4, "forest_shadow_map_px": 1024,
+        "animate_transform": True, "coverage_permille": 1000, "work_units": 20000,
+    }),
+    "app-forest-heavy.json": ("app", "forest_gles3", {
+        "worker_count": 3, "mesh_grid": 96, "instance_count": 128,
+        "shader_iterations": 8, "render_passes": 4, "render_scale_permille": 1000,
+        "forest_branch_count": 6, "forest_shadow_map_px": 2048,
+        "animate_transform": True, "coverage_permille": 1000, "work_units": 20000,
+    }),
+    "game-forest-medium.json": ("game", "forest_gles3", {
+        "worker_count": 2, "mesh_grid": 48, "instance_count": 48,
+        "shader_iterations": 4, "render_passes": 3, "render_scale_permille": 750,
+        "forest_branch_count": 4, "forest_shadow_map_px": 1024,
+        "animate_transform": True, "coverage_permille": 1000, "work_units": 20000,
+    }),
+    "game-forest-heavy.json": ("game", "forest_gles3", {
+        "worker_count": 3, "mesh_grid": 96, "instance_count": 128,
+        "shader_iterations": 8, "render_passes": 4, "render_scale_permille": 1000,
+        "forest_branch_count": 6, "forest_shadow_map_px": 2048,
+        "animate_transform": True, "coverage_permille": 1000, "work_units": 20000,
     }),
 }
 
@@ -81,6 +107,16 @@ def check_preset(path, require_new):
             fail(f"{path.name}: {key}={value!r} not in [{lo},{hi}]")
     if not isinstance(merged.get("animate_transform"), bool):
         fail(f"{path.name}: animate_transform must be boolean")
+    px = merged["forest_shadow_map_px"]
+    if px & (px - 1):
+        fail(f"{path.name}: forest_shadow_map_px must be a power of two")
+    if payload == "forest_gles3":
+        if merged["render_passes"] < 2:
+            fail(f"{path.name}: forest needs render_passes >= 2")
+        if merged["instance_count"] < 4:
+            fail(f"{path.name}: forest needs instance_count >= 4")
+    elif (merged["forest_branch_count"], px) != (4, 1024):
+        fail(f"{path.name}: forest fields must stay default for payload {payload}")
     if mode in ("app", "game") and merged["worker_count"] > merged["work_units"]:
         fail(f"{path.name}: worker_count > work_units")
     if require_new:
@@ -99,13 +135,14 @@ def main():
         "payload": "legacy", "coverage_permille": 1000, "mesh_grid": 32,
         "instance_count": 16, "shader_iterations": 4, "render_passes": 1,
         "render_scale_permille": 1000, "animate_transform": False,
+        "forest_branch_count": 4, "forest_shadow_map_px": 1024,
     }.items():
         if DEFAULT.get(key) != expected:
             fail(f"default-run {key}={DEFAULT.get(key)!r}, expected {expected!r}")
 
     presets = sorted((ROOT / "presets").glob("*.json"))
-    if len(presets) < 21:
-        fail(f"expected at least 21 presets, found {len(presets)}")
+    if len(presets) < 29:
+        fail(f"expected at least 29 presets, found {len(presets)}")
     for path in presets:
         check_preset(path, path.name in EXPECTED_PRESETS)
     for name, (mode, payload, fields) in EXPECTED_PRESETS.items():
@@ -132,7 +169,8 @@ def main():
         if needle not in run_config:
             fail(f"RunConfig result allowlist missing {needle}")
     mode_run = (ROOT / "src/org/lineageos/sfworkload/ModeRun.java").read_text()
-    for needle in ("renderRow(", "renderSwapped", "isEngineGles()", "isHwuiAgs()"):
+    for needle in ("renderRow(", "renderSwapped", "isEnginePayload()", "isHwuiAgs()",
+                   "isForestGles()", "forestDrawCallsPerFrame"):
         if needle not in mode_run:
             fail(f"ModeRun missing {needle}")
     vloop = (ROOT / "src/org/lineageos/sfworkload/VsyncLoop.java").read_text()
@@ -162,7 +200,7 @@ def main():
     if "layout(location = 0) in vec3 aPosition" not in shaders or "layout(location = 1) in vec3 aNormal" not in shaders or "layout(location = 0) in vec2 aPos" not in shaders:
         fail("EngineShaders must bind explicit vertex attribute locations")
     if "glDrawElementsInstanced" in engine:
-        fail("EngineRenderer does not implement instanced draws; SCHEMA must match")
+        fail("engine_gles3 uses one draw per instance; SCHEMA must match")
     if 'RENDER_HEADER' not in mode_evidence:
         fail("render header missing")
     for license_path in (ROOT / "src/org/lineageos/sfworkload/EngineRenderer.java", ROOT / "src/org/lineageos/sfworkload/ModeRun.java"):
@@ -188,7 +226,61 @@ def main():
     if "isSfComposite()" not in (ROOT / "src/org/lineageos/sfworkload/WorkloadActivity.java").read_text():
         fail("WorkloadActivity must create SF composite render evidence")
 
-    print(f"OK: {len(presets)} presets, render schema, AGSL, engine, worker ownership, allowlists")
+    # Forest payload: instanced terrain/tree/foliage, shadow depth, PBR, multi-pass.
+    forest = (ROOT / "src/org/lineageos/sfworkload/ForestRenderer.java").read_text()
+    fshaders = (ROOT / "src/org/lineageos/sfworkload/ForestShaders.java").read_text()
+    fmesh = (ROOT / "src/org/lineageos/sfworkload/ForestMesh.java").read_text()
+    for needle in ("glDrawElementsInstanced", "glVertexAttribDivisor",
+                   "GL_DEPTH_COMPONENT24", "GL_COMPARE_REF_TO_TEXTURE",
+                   "glBufferSubData", "glPolygonOffset", "GL_BLEND", "glDepthMask",
+                   "GL_CULL_FACE", "requireUniform"):
+        if needle not in forest:
+            fail(f"ForestRenderer missing {needle}")
+    body = forest.split("void renderFrame(", 1)[1].split("void releaseGl(", 1)[0]
+    for bad in ("glCompileShader", "glLinkProgram", "glBufferData", "glTexImage2D",
+                "glGen", "glDelete", "allocateDirect", "new "):
+        if bad in body:
+            fail(f"ForestRenderer per-frame render contains forbidden {bad}")
+    for text, name in ((forest, "ForestRenderer"), (fshaders, "ForestShaders"),
+                       (fmesh, "ForestMesh")):
+        for bad in ("glReadPixels", "glFinish", "GLSurfaceView"):
+            if bad in text:
+                fail(f"{name} contains forbidden {bad}")
+        if "SPDX-License-Identifier: MIT" not in text:
+            fail(f"{name}: MIT SPDX header")
+    if "import android" in fmesh or "import android" in fshaders:
+        fail("ForestMesh/ForestShaders must stay host-testable (no android imports)")
+    for needle in ("precision highp sampler2DShadow", "sampler2DShadow", "dGgx",
+                   "gSmith", "fSchlick", "metallic", "roughness",
+                   "layout(location = 3) in vec4 iPosHeight",
+                   "layout(location = 4) in vec4 iParams",
+                   "layout(location = 5) in vec4 iShape", "uFogDensity",
+                   "uShadowMatrix", "uLightViewProj", "discard", "gl_FrontFacing"):
+        if needle not in fshaders:
+            fail(f"ForestShaders missing {needle}")
+    canon = run_config.split("private String canonical()", 1)[1].split(
+        "static String bounded", 1)[0]
+    m = re.search(r'if \(PAYLOAD_FOREST_GLES3\.equals\(payload\)\) \{(.*?)\}',
+                  canon, re.S)
+    if (not m or "forest_branch_count" not in m.group(1)
+            or "forest_shadow_map_px" not in m.group(1)):
+        fail("forest fields must be appended to canonical text only for forest_gles3")
+    if canon.count("forest_") != 2:
+        fail("forest fields appear outside the conditional canonical block")
+    wa = (ROOT / "src/org/lineageos/sfworkload/WorkloadActivity.java").read_text()
+    if "isEnginePayloadName(requestedPayload)" not in wa:
+        fail("WorkloadActivity must create SurfaceView for forest")
+    if "isEnginePayload()" not in pool:
+        fail("HintWorkerPool must create engine for forest")
+    for mf in ("AndroidManifest.xml", "AndroidManifestGame.xml"):
+        t = (ROOT / mf).read_text()
+        if 'versionCode="39"' not in t or 'versionName="19"' not in t:
+            fail(f"{mf}: version 39/19")
+        if "uses-permission" in t:
+            fail(f"{mf}: no permissions allowed")
+
+    print(f"OK: {len(presets)} presets, render schema, AGSL, engine, forest, worker ownership, "
+          "allowlists")
 
 
 if __name__ == "__main__":
