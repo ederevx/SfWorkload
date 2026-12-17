@@ -27,6 +27,9 @@ RANGES = {
     "max_callbacks": (1, 20000),
     "forest_branch_count": (2, 8),
     "forest_shadow_map_px": (256, 2048),
+    "forest_leaf_physics_version": (0, 1),
+    "forest_leaf_count": (0, 16384),
+    "forest_leaf_substeps": (0, 8),
 }
 RENDER_HEADER = (
     "sequence,phase,measured,payload,producer_tid,surface_generation,render_start_ns,"
@@ -100,6 +103,36 @@ EXPECTED_PRESETS = {
         "forest_branch_count": 4, "forest_shadow_map_px": 512,
         "coverage_permille": 1000, "animate_transform": True,
     }),
+    "app-forest-hq2-p2.json": ("app", "forest_gles3", {
+        "seed": 1, "worker_count": 2, "work_units": 20000, "target_duration_ms": 16,
+        "warmup_ms": 5000, "duration_ms": 30000, "repetitions": 1,
+        "mesh_grid": 32, "instance_count": 32, "shader_iterations": 1,
+        "render_passes": 2, "render_scale_permille": 875,
+        "forest_branch_count": 4, "forest_shadow_map_px": 512,
+        "coverage_permille": 1000, "animate_transform": True,
+        "forest_leaf_physics_version": 1, "forest_leaf_count": 8192,
+        "forest_leaf_substeps": 2,
+    }),
+    "app-forest-hq2-p4.json": ("app", "forest_gles3", {
+        "seed": 1, "worker_count": 2, "work_units": 20000, "target_duration_ms": 16,
+        "warmup_ms": 5000, "duration_ms": 30000, "repetitions": 1,
+        "mesh_grid": 32, "instance_count": 32, "shader_iterations": 1,
+        "render_passes": 2, "render_scale_permille": 875,
+        "forest_branch_count": 4, "forest_shadow_map_px": 512,
+        "coverage_permille": 1000, "animate_transform": True,
+        "forest_leaf_physics_version": 1, "forest_leaf_count": 8192,
+        "forest_leaf_substeps": 4,
+    }),
+    "app-forest-hq2-p8.json": ("app", "forest_gles3", {
+        "seed": 1, "worker_count": 2, "work_units": 20000, "target_duration_ms": 16,
+        "warmup_ms": 5000, "duration_ms": 30000, "repetitions": 1,
+        "mesh_grid": 32, "instance_count": 32, "shader_iterations": 1,
+        "render_passes": 2, "render_scale_permille": 875,
+        "forest_branch_count": 4, "forest_shadow_map_px": 512,
+        "coverage_permille": 1000, "animate_transform": True,
+        "forest_leaf_physics_version": 1, "forest_leaf_count": 8192,
+        "forest_leaf_substeps": 8,
+    }),
 }
 
 
@@ -135,13 +168,26 @@ def check_preset(path, require_new):
     px = merged["forest_shadow_map_px"]
     if px & (px - 1):
         fail(f"{path.name}: forest_shadow_map_px must be a power of two")
+    leaf_version = merged["forest_leaf_physics_version"]
+    leaf_count = merged["forest_leaf_count"]
+    leaf_substeps = merged["forest_leaf_substeps"]
+    if leaf_version == 0:
+        if leaf_count != 0 or leaf_substeps != 0:
+            fail(f"{path.name}: disabled forest leaf physics requires zero count and substeps")
+    elif leaf_count == 0 or leaf_substeps == 0:
+        fail(f"{path.name}: forest leaf physics requires positive count and substeps")
     if payload == "forest_gles3":
         if merged["render_passes"] < 2:
             fail(f"{path.name}: forest needs render_passes >= 2")
         if merged["instance_count"] < 4:
             fail(f"{path.name}: forest needs instance_count >= 4")
-    elif (merged["forest_branch_count"], px) != (4, 1024):
-        fail(f"{path.name}: forest fields must stay default for payload {payload}")
+    else:
+        if (merged["forest_branch_count"], px) != (4, 1024):
+            fail(f"{path.name}: forest fields must stay default for payload {payload}")
+        if (leaf_version, leaf_count, leaf_substeps) != (0, 0, 0):
+            fail(f"{path.name}: leaf fields must stay default for payload {payload}")
+    if leaf_version == 1 and payload != "forest_gles3":
+        fail(f"{path.name}: leaf physics requires forest_gles3")
     if mode in ("app", "game") and merged["worker_count"] > merged["work_units"]:
         fail(f"{path.name}: worker_count > work_units")
     if require_new:
@@ -161,13 +207,15 @@ def main():
         "instance_count": 16, "shader_iterations": 4, "render_passes": 1,
         "render_scale_permille": 1000, "animate_transform": False,
         "forest_branch_count": 4, "forest_shadow_map_px": 1024,
+        "forest_leaf_physics_version": 0, "forest_leaf_count": 0,
+        "forest_leaf_substeps": 0,
     }.items():
         if DEFAULT.get(key) != expected:
             fail(f"default-run {key}={DEFAULT.get(key)!r}, expected {expected!r}")
 
     presets = sorted((ROOT / "presets").glob("*.json"))
-    if len(presets) < 32:
-        fail(f"expected at least 32 presets, found {len(presets)}")
+    if len(presets) != 35:
+        fail(f"expected 35 presets, found {len(presets)}")
     for path in presets:
         check_preset(path, path.name in EXPECTED_PRESETS)
     for name, (mode, payload, fields) in EXPECTED_PRESETS.items():
@@ -184,6 +232,25 @@ def main():
         hq_objects.append(obj)
     if not (hq_objects[0] == hq_objects[1] == hq_objects[2]):
         fail("HQ presets must differ only in render_scale_permille")
+    hq875 = json.loads((ROOT / "presets/app-forest-hq-875.json").read_text())
+    hq2_objects = []
+    for name in ("app-forest-hq2-p2.json", "app-forest-hq2-p4.json",
+                 "app-forest-hq2-p8.json"):
+        obj = json.loads((ROOT / "presets" / name).read_text())
+        for key in ("forest_leaf_physics_version", "forest_leaf_count",
+                    "forest_leaf_substeps"):
+            if key not in obj:
+                fail(f"{name}: missing {key}")
+            obj.pop(key)
+        if obj != hq875:
+            fail(f"{name}: must match app-forest-hq-875 apart from leaf fields")
+        hq2_objects.append(json.loads((ROOT / "presets" / name).read_text()))
+    hq2_base = []
+    for obj in hq2_objects:
+        obj.pop("forest_leaf_substeps")
+        hq2_base.append(obj)
+    if not (hq2_base[0] == hq2_base[1] == hq2_base[2]):
+        fail("HQ2 presets must differ only in forest_leaf_substeps")
 
     # Render evidence schema and emission.
     mode_evidence = (ROOT / "src/org/lineageos/sfworkload/ModeEvidence.java").read_text()
@@ -202,7 +269,9 @@ def main():
             fail(f"RunConfig result allowlist missing {needle}")
     mode_run = (ROOT / "src/org/lineageos/sfworkload/ModeRun.java").read_text()
     for needle in ("renderRow(", "renderSwapped", "isEnginePayload()", "isHwuiAgs()",
-                   "isForestGles()", "forestDrawCallsPerFrame"):
+                   "isForestGles()", "forestDrawCallsPerFrame",
+                   "forestCompletedInstancesPerFrame", "forest_leaf_integrations_per_frame",
+                   "forest_completed_instances_per_frame"):
         if needle not in mode_run:
             fail(f"ModeRun missing {needle}")
     vloop = (ROOT / "src/org/lineageos/sfworkload/VsyncLoop.java").read_text()
@@ -265,7 +334,10 @@ def main():
     for needle in ("glDrawElementsInstanced", "glVertexAttribDivisor",
                    "GL_DEPTH_COMPONENT24", "GL_COMPARE_REF_TO_TEXTURE",
                    "glBufferSubData", "glPolygonOffset", "GL_BLEND", "glDepthMask",
-                   "GL_CULL_FACE", "requireUniform"):
+                   "GL_CULL_FACE", "requireUniform", "glDrawArraysInstanced",
+                   "leafProg", "leafVao", "leafVbo", "leafUpload", "ForestLeaves",
+                   "leaves.stepSlice", "leafCamRight", "leafSunDir", "leafFogDensity",
+                   "long fillInstanceSlice"):
         if needle not in forest:
             fail(f"ForestRenderer missing {needle}")
     body = forest.split("void renderFrame(", 1)[1].split("void releaseGl(", 1)[0]
@@ -309,19 +381,44 @@ def main():
     for bad in ("glTexStorage2D", "glTexSubImage2D", "glGenerateMipmap"):
         if bad in forest_body:
             fail(f"ForestRenderer per-frame render contains forbidden {bad}")
-    if forest_body.count("r.drawCalls++") != 9:
-        fail("ForestRenderer renderFrame must contain exactly 9 draw call increments")
+    if forest_body.count("r.drawCalls++") != 10:
+        fail("ForestRenderer renderFrame must contain exactly 10 draw call increments")
     if forest_body.count("r.completedInstances += n") != 2:
         fail("ForestRenderer renderFrame must credit instances at both completion points")
+    if forest_body.count("r.completedInstances += leaves.count()") != 1:
+        fail("ForestRenderer renderFrame must contain one conditional leaf instance increment")
     if "r.drawCalls =" in forest_body or "r.completedInstances =" in forest_body:
         fail("ForestRenderer renderFrame must not assign draw/instance totals from config")
     for needle in ("uniform sampler2D uFoliage", "leafCoverage", "uBark", "uGround",
                    "shadeFast", "layout(location = 6) in vec2 aUv",
                    "layout(location = 7) in vec3 aDetailDelta",
                    "vec3 local = aPosition - (1.0 - detail) * aDetailDelta",
-                   "smoothstep(100.0, 400.0, distance2)"):
+                   "smoothstep(100.0, 400.0, distance2)",
+                   "static final String LEAF_VERTEX", "static final String LEAF_FRAGMENT",
+                   "hashes(boolean includeLeaves)", "leaf_vertex=", "leaf_fragment="):
         if needle not in fshaders:
             fail(f"ForestShaders missing {needle}")
+    fleaves_path = ROOT / "src/org/lineageos/sfworkload/ForestLeaves.java"
+    if not fleaves_path.exists():
+        fail("ForestLeaves.java missing")
+    fleaves = fleaves_path.read_text()
+    for needle in ("final class ForestLeaves", "INSTANCE_FLOATS = 8", "SIMULATION_HZ = 60",
+                   "long stepSlice(", "stateHash(", "terrainHeight(", "integrate(",
+                   "pack(", "ForestMesh.mix64", "float[] instanceData"):
+        if needle not in fleaves:
+            fail(f"ForestLeaves missing {needle}")
+    if "import android" in fleaves:
+        fail("ForestLeaves must stay host-testable (no android imports)")
+    if "SPDX-License-Identifier: MIT" not in fleaves:
+        fail("ForestLeaves: MIT SPDX header")
+    for bad in ("glReadPixels", "glFinish"):
+        if bad in fleaves:
+            fail(f"ForestLeaves contains forbidden {bad}")
+    leaf_hot = fleaves.split("long stepSlice(", 1)[1]
+    for bad in ("allocateDirect", "new ", "SystemClock", "currentTimeMillis",
+                "nanoTime", "ArrayList", "java.util", "Double", "Integer", "stream("):
+        if bad in leaf_hot:
+            fail(f"ForestLeaves hot path contains forbidden {bad}")
     post_shader = fshaders.split("static final String POST_FRAGMENT", 1)[1]
     if "uTexel" in post_shader:
         fail("POST_FRAGMENT must not require uTexel")
@@ -335,13 +432,28 @@ def main():
             fail(f"ForestShaders missing {needle}")
     canon = run_config.split("private String canonical()", 1)[1].split(
         "static String bounded", 1)[0]
-    m = re.search(r'if \(PAYLOAD_FOREST_GLES3\.equals\(payload\)\) \{(.*?)\}',
-                  canon, re.S)
-    if (not m or "forest_branch_count" not in m.group(1)
-            or "forest_shadow_map_px" not in m.group(1)):
-        fail("forest fields must be appended to canonical text only for forest_gles3")
-    if canon.count("forest_") != 2:
-        fail("forest fields appear outside the conditional canonical block")
+    forest_if = "if (PAYLOAD_FOREST_GLES3.equals(payload)) {"
+    if canon.count(forest_if) != 1:
+        fail("canonical must contain one forest_gles3 block")
+    forest_block = canon.split(forest_if, 1)[1]
+    if ('";forest_branch_count="' not in forest_block
+            or '";forest_shadow_map_px="' not in forest_block):
+        fail("forest_branch_count/forest_shadow_map_px must be appended for forest_gles3")
+    nested = re.search(r'if \(forestLeafPhysicsVersion != 0\) \{([^{}]*)\}',
+                       forest_block, re.S)
+    if not nested:
+        fail("leaf fields must be appended only when leaf physics is enabled")
+    for key in ("forest_leaf_physics_version", "forest_leaf_count",
+                "forest_leaf_substeps"):
+        if key not in nested.group(1):
+            fail(f"leaf canonical block missing {key}")
+        if canon.count(f";{key}=") != 1:
+            fail(f"{key} must appear once in canonical text")
+    outer = forest_block.split("if (forestLeafPhysicsVersion != 0) {", 1)[0]
+    remainder = forest_block.split("if (forestLeafPhysicsVersion != 0) {", 1)[1]
+    remainder = remainder.split("}", 1)[1]
+    if "forest_leaf_" in outer or "forest_leaf_" in remainder:
+        fail("leaf fields appear outside the leaf conditional block")
     wa = (ROOT / "src/org/lineageos/sfworkload/WorkloadActivity.java").read_text()
     if "isEnginePayloadName(requestedPayload)" not in wa:
         fail("WorkloadActivity must create SurfaceView for forest")
@@ -349,8 +461,8 @@ def main():
         fail("HintWorkerPool must create engine for forest")
     for mf in ("AndroidManifest.xml", "AndroidManifestGame.xml"):
         t = (ROOT / mf).read_text()
-        if 'versionCode="40"' not in t or 'versionName="20"' not in t:
-            fail(f"{mf}: version 40/20")
+        if 'versionCode="41"' not in t or 'versionName="21"' not in t:
+            fail(f"{mf}: version 41/21")
         if "uses-permission" in t:
             fail(f"{mf}: no permissions allowed")
 

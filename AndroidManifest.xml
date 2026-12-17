@@ -6,8 +6,8 @@
 -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="org.lineageos.sfworkload"
-    android:versionCode="40"
-    android:versionName="20">
+    android:versionCode="41"
+    android:versionName="21">
 
     <application
         android:allowBackup="false"

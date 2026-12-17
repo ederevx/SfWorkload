@@ -25,6 +25,12 @@ permissions.
   fog, procedural sky, and simplified vignette/gamma post-processing.
   Medium/heavy presets cover app and game; APP-only HQ presets are
   `app-forest-hq-750`, `app-forest-hq-800` and `app-forest-hq-875`.
+  Opt-in falling-leaf physics (`forest_leaf_physics_version=1`) adds 8192
+  seeded particles integrated in fixed 60 Hz substeps across the existing
+  hint-session workers and drawn once per color pass with a dedicated
+  instanced leaf shader; the `app-forest-hq2-p2`, `app-forest-hq2-p4` and
+  `app-forest-hq2-p8` presets keep HQ875 rendering fixed while varying
+  `forest_leaf_substeps` across 2, 4 and 8.
 
 `game` uses the separate `org.lineageos.sfworkload.game` package with
 `android:appCategory="game"`; the two APKs share the same DEX and assets and

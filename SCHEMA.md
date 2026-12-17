@@ -43,6 +43,9 @@ The asset itself carries the existing defaults shown below.
 | `animate_transform` | boolean | true/false | `false` |
 | `forest_branch_count` | int | 2..8 (`forest_gles3` only; must be 4 otherwise) | `4` |
 | `forest_shadow_map_px` | int | 256..2048, power of two (`forest_gles3` only; must be 1024 otherwise) | `1024` |
+| `forest_leaf_physics_version` | int | 0..1; 0 disables falling leaves, 1 enables deterministic leaf physics (`forest_gles3` only; must be 0 otherwise) | `0` |
+| `forest_leaf_count` | int | 0..16384; must be 0 when physics version is 0 and >0 when version is 1 | `0` |
+| `forest_leaf_substeps` | int | 0..8; must be 0 when physics version is 0 and >0 when version is 1 | `0` |
 | `seed` | int | 0..2147483647 | `1` |
 | `work_units` | int | 1..10000000 | `20000` |
 | `target_duration_ms` | int | 1..1000 | `16` |
@@ -158,6 +161,27 @@ workers). `target_duration_ms` is constant for the whole session and is passed t
   (`mesh_grid=32`, 32 instances, 4 branches, 512 px shadow map, 2 render passes,
   1 shader iteration, 5 s warmup, 30 s measured, 1 repetition, differing in
   `render_scale_permille`).
+  With `forest_leaf_physics_version=1`, the payload additionally integrates
+  `forest_leaf_count` seeded particles per callback in `forest_leaf_substeps`
+  equal substeps of one 60 Hz interval (`1 / (60 * forest_leaf_substeps)` s
+  each, using continuous callback sequence). Particle state lives in primitive
+  arrays; `spawn()` seeds each particle's tree anchor, canopy position, phase,
+  spin and size from the configured seed and particle generation, and
+  deterministic respawn occurs on ground contact or terrain-bound exit using the
+  actual rendered heightfield triangles. Contiguous particle slices are
+  stepped by the existing hint workers before the cycle geometry barrier, and
+  their packed instance data is uploaded once per callback. A dedicated
+  instanced leaf program draws the whole leaf population once per color pass
+  after opaque foliage cutout and before the sky pass; leaves are excluded from
+  the shadow pass. A leaf-enabled configuration performs exactly
+  `5*render_passes - 1 + (render_passes - 1)` draw calls and completes
+  `instance_count * render_passes + forest_leaf_count * (render_passes - 1)`
+  instances. The three leaf fields are appended to the canonical
+  configuration text only when `forest_leaf_physics_version != 0`, preserving
+  every legacy configuration hash. Leaf-enabled presets:
+  `app-forest-hq2-p2`, `app-forest-hq2-p4` and `app-forest-hq2-p8`
+  (`forest_leaf_count=8192`, `render_scale_permille=875`, differing only in
+  `forest_leaf_substeps` 2, 4 and 8).
   With `payload=hwui_agsl`, the accelerated View caches a `RuntimeShader`, sets
   changing uniforms and performs `hwui_draw_ops` bounded repeated Canvas draws;
   a missing or uncompilable RuntimeShader is an explicit failure, never a
@@ -208,7 +232,11 @@ Written under the app's external files directory `sfworkload/`:
   `forest_shadow_map_px`, `forest_terrain_vertices`, `forest_terrain_indices`,
   `forest_wood_vertices`, `forest_wood_indices`, `forest_foliage_vertices`,
   `forest_foliage_indices`, and `forest_draw_calls_per_frame` numeric summary
-  keys.
+  keys. When leaf physics is enabled, the summary also records
+  `forest_leaf_physics_version`, `forest_leaf_count`, `forest_leaf_substeps`,
+  `forest_leaf_simulation_hz`, `forest_leaf_integrations_per_frame`,
+  `forest_leaf_draw_calls_per_frame` and
+  `forest_completed_instances_per_frame` (configured expectations).
 
 Buffers are in memory and flushed after the measured interval on the evidence
 executor. `logcat`/Trace markers use `SFWorkload:Warmup` and

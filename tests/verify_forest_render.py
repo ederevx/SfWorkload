@@ -24,15 +24,31 @@ def fail(message):
     raise ValueError(message)
 
 
-def expected_draws(render_passes):
-    return 5 * render_passes - 1
+def expected_draws(render_passes, leaf_count=0):
+    return 5 * render_passes - 1 + (render_passes - 1 if leaf_count else 0)
+
+
+def leaf_count_from_config(config):
+    version = int(config.get("forest_leaf_physics_version", 0))
+    count = int(config.get("forest_leaf_count", 0))
+    substeps = int(config.get("forest_leaf_substeps", 0))
+    if version not in (0, 1):
+        fail(f"unknown forest leaf physics version {version}")
+    if version == 0:
+        if count != 0 or substeps != 0:
+            fail("disabled forest leaf physics requires zero count and substeps")
+        return 0
+    if count <= 0 or count > 16384 or substeps <= 0 or substeps > 8:
+        fail(f"invalid forest leaf configuration count={count} substeps={substeps}")
+    return count
 
 
 def validate_rows(config, rows, ledger_sequences=None):
     render_passes = int(config["render_passes"])
     instance_count = int(config["instance_count"])
-    exp_draws = expected_draws(render_passes)
-    exp_instances = instance_count * render_passes
+    leaf_count = leaf_count_from_config(config)
+    exp_draws = expected_draws(render_passes, leaf_count)
+    exp_instances = instance_count * render_passes + leaf_count * (render_passes - 1)
     measured = []
     seen = set()
     for row in rows:
@@ -107,7 +123,7 @@ def read_ledger_sequences(path):
     return ledger_sequences(rows)
 
 
-def fixture_row(sequence, render_passes, instance_count, **overrides):
+def fixture_row(sequence, render_passes, instance_count, leaf_count=0, **overrides):
     row = {
         "sequence": str(sequence),
         "phase": "measure",
@@ -120,9 +136,10 @@ def fixture_row(sequence, render_passes, instance_count, **overrides):
         "draw_end_ns": "6000",
         "swap_start_ns": "7000",
         "swap_end_ns": "8000",
-        "draw_calls": str(expected_draws(render_passes)),
+        "draw_calls": str(expected_draws(render_passes, leaf_count)),
         "passes": str(render_passes),
-        "completed_instances": str(instance_count * render_passes),
+        "completed_instances": str(instance_count * render_passes
+                                   + leaf_count * (render_passes - 1)),
         "checksum": "123",
         "success": "1",
         "error": "",
@@ -155,6 +172,32 @@ def self_test():
                   [fixture_row(1, 3, 32)])
     validate_rows({"render_passes": 4, "instance_count": 32},
                   [fixture_row(1, 4, 32)])
+    leaf_base = {"render_passes": 2, "instance_count": 32,
+                 "forest_leaf_physics_version": 1,
+                 "forest_leaf_count": 8192, "forest_leaf_substeps": 4}
+    validate_rows(leaf_base, [fixture_row(1, 2, 32, 8192)])
+    validate_rows({"render_passes": 3, "instance_count": 32,
+                   "forest_leaf_physics_version": 1,
+                   "forest_leaf_count": 8192, "forest_leaf_substeps": 4},
+                  [fixture_row(1, 3, 32, 8192)])
+    validate_rows({"render_passes": 4, "instance_count": 32,
+                   "forest_leaf_physics_version": 1,
+                   "forest_leaf_count": 8192, "forest_leaf_substeps": 4},
+                  [fixture_row(1, 4, 32, 8192)])
+    expect_fail("omitted leaf draws", leaf_base, [fixture_row(1, 2, 32)])
+    expect_fail("shadow pass overcount", leaf_base,
+                [fixture_row(1, 2, 32, 8192, completed_instances=64 + 8192 * 2)])
+    expect_fail("partial population", leaf_base,
+                [fixture_row(1, 2, 32, 8192, completed_instances=64 + 4096)])
+    expect_fail("unknown leaf version",
+                dict(leaf_base, forest_leaf_physics_version=2),
+                [fixture_row(1, 2, 32, 8192)])
+    expect_fail("disabled with particles", {
+        "render_passes": 2, "instance_count": 32,
+        "forest_leaf_physics_version": 0, "forest_leaf_count": 8192,
+        "forest_leaf_substeps": 4}, [fixture_row(1, 2, 32)])
+    expect_fail("enabled zero substeps", dict(leaf_base, forest_leaf_substeps=0),
+                [fixture_row(1, 2, 32, 8192)])
     expect_fail("8 draws", base, [fixture_row(1, 2, 32, draw_calls=8)])
     expect_fail("10 draws", base, [fixture_row(1, 2, 32, draw_calls=10)])
     expect_fail("draws wrong for passes", {"render_passes": 3, "instance_count": 32},

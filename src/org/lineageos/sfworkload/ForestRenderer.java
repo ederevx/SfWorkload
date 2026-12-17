@@ -29,7 +29,9 @@ final class ForestRenderer {
     private final RunConfig config;
     private final float[] instanceData;
     private ForestMesh mesh;
+    private ForestLeaves leaves;
     private FloatBuffer instanceUpload;
+    private FloatBuffer leafUpload;
 
     private int shadowTerrainProg;
     private int shadowTreeProg;
@@ -37,14 +39,17 @@ final class ForestRenderer {
     private int treeProg;
     private int skyProg;
     private int postProg;
+    private int leafProg;
 
     private int terrainVao;
     private int woodVao;
     private int foliageVao;
     private int quadVao;
+    private int leafVao;
     /** 0 terrain vbo, 1 terrain ibo, 2 wood vbo, 3 wood ibo, 4 foliage vbo, 5 foliage ibo,
      *  6 instance vbo, 7 quad vbo. */
     private final int[] vbo = new int[8];
+    private int leafVbo;
     private final int[] materialTextures = new int[3];
     private int shadowFbo;
     private int shadowTex;
@@ -91,6 +96,17 @@ final class ForestRenderer {
     private int treeBark;
     private int treeFoliage;
 
+    private int leafViewProj;
+    private int leafCamRight;
+    private int leafCamUp;
+    private int leafCamForward;
+    private int leafCamPos;
+    private int leafSunDir;
+    private int leafTime;
+    private int leafChecksum;
+    private int leafFogDensity;
+    private int leafFoliage;
+
     private int skyCamRight;
     private int skyCamUp;
     private int skyCamForward;
@@ -104,7 +120,6 @@ final class ForestRenderer {
     private int postBlend;
     private int postTime;
     private int postChecksum;
-
     private final float[] view = new float[16];
     private final float[] proj = new float[16];
     private final float[] projJ = new float[16];
@@ -150,6 +165,10 @@ final class ForestRenderer {
                 ForestShaders.SKY_VERTEX, ForestShaders.SKY_FRAGMENT);
         postProg = EngineRenderer.linkProgram(
                 ForestShaders.POST_VERTEX, ForestShaders.POST_FRAGMENT);
+        if (config.hasForestLeaves()) {
+            leafProg = EngineRenderer.linkProgram(
+                    ForestShaders.LEAF_VERTEX, ForestShaders.LEAF_FRAGMENT);
+        }
 
         stLightViewProj = uniform(shadowTerrainProg, "uLightViewProj");
         shtLightViewProj = uniform(shadowTreeProg, "uLightViewProj");
@@ -202,6 +221,19 @@ final class ForestRenderer {
         postTime = uniform(postProg, "uTime");
         postChecksum = uniform(postProg, "uChecksum");
 
+        if (config.hasForestLeaves()) {
+            leafViewProj = uniform(leafProg, "uViewProj");
+            leafCamRight = uniform(leafProg, "uCamRight");
+            leafCamUp = uniform(leafProg, "uCamUp");
+            leafCamForward = uniform(leafProg, "uCamForward");
+            leafCamPos = uniform(leafProg, "uCamPos");
+            leafSunDir = uniform(leafProg, "uSunDir");
+            leafTime = uniform(leafProg, "uTime");
+            leafChecksum = uniform(leafProg, "uChecksum");
+            leafFogDensity = uniform(leafProg, "uFogDensity");
+            leafFoliage = uniform(leafProg, "uFoliage");
+        }
+
         GLES30.glUseProgram(shadowTreeProg);
         GLES30.glUniform1i(shtFoliage, 5);
         GLES30.glUseProgram(terrainProg);
@@ -214,10 +246,22 @@ final class ForestRenderer {
         GLES30.glUseProgram(postProg);
         GLES30.glUniform1i(postSceneA, 0);
         GLES30.glUniform1i(postSceneB, 2);
+        if (config.hasForestLeaves()) {
+            GLES30.glUseProgram(leafProg);
+            GLES30.glUniform1i(leafFoliage, 5);
+        }
         GLES30.glUseProgram(0);
 
         mesh = ForestMesh.build(config.meshGrid(), config.forestBranchCount(), config.seed());
+        if (config.hasForestLeaves()) {
+            leaves = new ForestLeaves(config.forestLeafCount(),
+                    config.forestLeafSubsteps(), config.seed(), mesh,
+                    config.instanceCount());
+        }
         createGeometry();
+        if (leaves != null) {
+            createLeafGeometry();
+        }
         createMaterialTextures();
         createShadowMap();
         setupLightMatrices();
@@ -291,6 +335,35 @@ final class ForestRenderer {
         GLES30.glBindVertexArray(0);
         GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, 0);
         GLES30.glBindBuffer(GLES30.GL_ELEMENT_ARRAY_BUFFER, 0);
+    }
+
+    private void createLeafGeometry() {
+        int[] vaos = new int[1];
+        GLES30.glGenVertexArrays(1, vaos, 0);
+        leafVao = vaos[0];
+        int[] buffers = new int[1];
+        GLES30.glGenBuffers(1, buffers, 0);
+        leafVbo = buffers[0];
+        GLES30.glBindVertexArray(leafVao);
+        GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, vbo[7]);
+        GLES30.glEnableVertexAttribArray(0);
+        GLES30.glVertexAttribPointer(0, 2, GLES30.GL_FLOAT, false, 2 * Float.BYTES, 0);
+        GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, leafVbo);
+        GLES30.glBufferData(GLES30.GL_ARRAY_BUFFER,
+                config.forestLeafCount() * ForestLeaves.INSTANCE_FLOATS * Float.BYTES,
+                null, GLES30.GL_DYNAMIC_DRAW);
+        int stride = ForestLeaves.INSTANCE_FLOATS * Float.BYTES;
+        GLES30.glEnableVertexAttribArray(1);
+        GLES30.glVertexAttribPointer(1, 4, GLES30.GL_FLOAT, false, stride, 0);
+        GLES30.glVertexAttribDivisor(1, 1);
+        GLES30.glEnableVertexAttribArray(2);
+        GLES30.glVertexAttribPointer(2, 4, GLES30.GL_FLOAT, false, stride, 4 * Float.BYTES);
+        GLES30.glVertexAttribDivisor(2, 1);
+        GLES30.glBindVertexArray(0);
+        GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, 0);
+        leafUpload = ByteBuffer.allocateDirect(
+                config.forestLeafCount() * ForestLeaves.INSTANCE_FLOATS * Float.BYTES)
+                .order(ByteOrder.nativeOrder()).asFloatBuffer();
     }
 
     private static void bindTreeAttributes(int treeStride) {
@@ -413,14 +486,18 @@ final class ForestRenderer {
         return new float[] {x / len, y / len, z / len};
     }
 
-    void fillInstanceSlice(int workerIndex, int workerCount, long sequence) {
+    long fillInstanceSlice(int workerIndex, int workerCount, long sequence) {
         int n = config.instanceCount();
         if (workerCount <= 0) {
-            return;
+            return 0L;
         }
         for (int i = Math.max(0, workerIndex); i < n; i += workerCount) {
             ForestMesh.fillTree(instanceData, i, n, config.seed(), sequence);
         }
+        if (leaves != null) {
+            return leaves.stepSlice(workerIndex, workerCount, sequence);
+        }
+        return 0L;
     }
 
     private void computeCamera(long frameIndex) {
@@ -513,6 +590,16 @@ final class ForestRenderer {
         GLES30.glBufferSubData(GLES30.GL_ARRAY_BUFFER, 0,
                 n * ForestMesh.INSTANCE_FLOATS * Float.BYTES, instanceUpload);
         GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, 0);
+        if (leaves != null) {
+            leafUpload.clear();
+            leafUpload.put(leaves.instanceData(), 0,
+                    leaves.count() * ForestLeaves.INSTANCE_FLOATS);
+            leafUpload.flip();
+            GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, leafVbo);
+            GLES30.glBufferSubData(GLES30.GL_ARRAY_BUFFER, 0,
+                    leaves.count() * ForestLeaves.INSTANCE_FLOATS * Float.BYTES, leafUpload);
+            GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, 0);
+        }
 
         float time = (float) (frameIndex & 0xffffL) * 0.016f;
         computeCamera(frameIndex);
@@ -601,6 +688,24 @@ final class ForestRenderer {
                     GLES30.GL_UNSIGNED_SHORT, 0, n);
             r.drawCalls++;
 
+            if (leaves != null) {
+                GLES30.glUseProgram(leafProg);
+                GLES30.glUniformMatrix4fv(leafViewProj, 1, false, viewProj, 0);
+                GLES30.glUniform3f(leafCamRight, right[0], right[1], right[2]);
+                GLES30.glUniform3f(leafCamUp, up[0], up[1], up[2]);
+                GLES30.glUniform3f(leafCamForward, fwd[0], fwd[1], fwd[2]);
+                GLES30.glUniform3f(leafCamPos, eye[0], eye[1], eye[2]);
+                GLES30.glUniform3f(leafSunDir, SUN_DIR[0], SUN_DIR[1], SUN_DIR[2]);
+                GLES30.glUniform1f(leafTime, time);
+                GLES30.glUniform1f(leafChecksum, (float) (checksum & 0xffffffL));
+                GLES30.glUniform1f(leafFogDensity, FOG_DENSITY);
+                GLES30.glBindVertexArray(leafVao);
+                GLES30.glDrawArraysInstanced(GLES30.GL_TRIANGLE_STRIP, 0, 4,
+                        leaves.count());
+                r.drawCalls++;
+                r.completedInstances += leaves.count();
+            }
+
             GLES30.glDepthMask(false);
             GLES30.glUseProgram(skyProg);
             GLES30.glUniform3f(skyCamRight, right[0], right[1], right[2]);
@@ -675,6 +780,10 @@ final class ForestRenderer {
             GLES30.glDeleteProgram(postProg);
             postProg = 0;
         }
+        if (leafProg != 0) {
+            GLES30.glDeleteProgram(leafProg);
+            leafProg = 0;
+        }
         if (vbo[0] != 0) {
             GLES30.glDeleteBuffers(8, vbo, 0);
             for (int i = 0; i < vbo.length; i++) {
@@ -704,6 +813,14 @@ final class ForestRenderer {
             materialTextures[0] = 0;
             materialTextures[1] = 0;
             materialTextures[2] = 0;
+        }
+        if (leafVbo != 0) {
+            GLES30.glDeleteBuffers(1, new int[] {leafVbo}, 0);
+            leafVbo = 0;
+        }
+        if (leafVao != 0) {
+            GLES30.glDeleteVertexArrays(1, new int[] {leafVao}, 0);
+            leafVao = 0;
         }
     }
 

@@ -117,7 +117,10 @@ final class RunConfig {
             "render_scale_permille",
             "animate_transform",
             "forest_branch_count",
-            "forest_shadow_map_px"));
+            "forest_shadow_map_px",
+            "forest_leaf_physics_version",
+            "forest_leaf_count",
+            "forest_leaf_substeps"));
 
     static final String MODE_SF = "sf";
     static final String MODE_HWUI = "hwui";
@@ -168,6 +171,15 @@ final class RunConfig {
     private static final int DEFAULT_FOREST_SHADOW_MAP_PX = 1024;
     private static final int MIN_FOREST_SHADOW_MAP_PX = 256;
     private static final int MAX_FOREST_SHADOW_MAP_PX = 2048;
+    private static final int DEFAULT_FOREST_LEAF_PHYSICS_VERSION = 0;
+    private static final int MIN_FOREST_LEAF_PHYSICS_VERSION = 0;
+    private static final int MAX_FOREST_LEAF_PHYSICS_VERSION = 1;
+    private static final int DEFAULT_FOREST_LEAF_COUNT = 0;
+    private static final int MIN_FOREST_LEAF_COUNT = 0;
+    private static final int MAX_FOREST_LEAF_COUNT = 16384;
+    private static final int DEFAULT_FOREST_LEAF_SUBSTEPS = 0;
+    private static final int MIN_FOREST_LEAF_SUBSTEPS = 0;
+    private static final int MAX_FOREST_LEAF_SUBSTEPS = 8;
     private static final int MIN_FOREST_RENDER_PASSES = 2;
     private static final int MIN_FOREST_INSTANCE_COUNT = 4;
     /** Draws per frame: shadow (terrain, wood, foliage) + per color pass (terrain, wood,
@@ -179,6 +191,15 @@ final class RunConfig {
     static int forestDrawCallsPerFrame(int renderPasses) {
         return FOREST_SHADOW_DRAWS + FOREST_COLOR_DRAWS * (renderPasses - 1)
                 + FOREST_POST_DRAWS;
+    }
+
+    int forestDrawCallsPerFrame() {
+        return forestDrawCallsPerFrame(renderPasses)
+                + (hasForestLeaves() ? renderPasses - 1 : 0);
+    }
+
+    int forestCompletedInstancesPerFrame() {
+        return instanceCount * renderPasses + forestLeafCount * (renderPasses - 1);
     }
     /** Upper bound for per-callback evidence rows; keeps frame+metric+session buffers bounded. */
     private static final int MAX_MODE_CALLBACKS = 20000;
@@ -344,6 +365,9 @@ final class RunConfig {
     private final boolean animateTransform;
     private final int forestBranchCount;
     private final int forestShadowMapPx;
+    private final int forestLeafPhysicsVersion;
+    private final int forestLeafCount;
+    private final int forestLeafSubsteps;
 
     private RunConfig(int schemaVersion, String runId, int widthPx, int heightPx,
             int[][][] positions, int[] colors, float alpha, boolean opaque, int[] zOrder,
@@ -358,7 +382,8 @@ final class RunConfig {
             int workerCount, int burstPeriodCycles, int burstLengthCycles, int burstWorkUnits,
             int hwuiDrawOps, String payload, int coveragePermille, int meshGrid, int instanceCount,
             int shaderIterations, int renderPasses, int renderScalePermille,
-            boolean animateTransform, int forestBranchCount, int forestShadowMapPx) {
+            boolean animateTransform, int forestBranchCount, int forestShadowMapPx,
+            int forestLeafPhysicsVersion, int forestLeafCount, int forestLeafSubsteps) {
         this.schemaVersion = schemaVersion;
         this.runId = runId;
         this.widthPx = widthPx;
@@ -412,6 +437,9 @@ final class RunConfig {
         this.animateTransform = animateTransform;
         this.forestBranchCount = forestBranchCount;
         this.forestShadowMapPx = forestShadowMapPx;
+        this.forestLeafPhysicsVersion = forestLeafPhysicsVersion;
+        this.forestLeafCount = forestLeafCount;
+        this.forestLeafSubsteps = forestLeafSubsteps;
         // Before the hash: the bound is part of the canonical text, so a value computed later would
         // be hashed as zero while being reported as its real value.
         this.campaignBudgetMs = campaignBudgetOrOverflow();
@@ -643,7 +671,14 @@ final class RunConfig {
                 intFieldDefault(o, "forest_branch_count", DEFAULT_FOREST_BRANCH_COUNT,
                         MIN_FOREST_BRANCH_COUNT, MAX_FOREST_BRANCH_COUNT),
                 intFieldDefault(o, "forest_shadow_map_px", DEFAULT_FOREST_SHADOW_MAP_PX,
-                        MIN_FOREST_SHADOW_MAP_PX, MAX_FOREST_SHADOW_MAP_PX));
+                        MIN_FOREST_SHADOW_MAP_PX, MAX_FOREST_SHADOW_MAP_PX),
+                intFieldDefault(o, "forest_leaf_physics_version",
+                        DEFAULT_FOREST_LEAF_PHYSICS_VERSION, MIN_FOREST_LEAF_PHYSICS_VERSION,
+                        MAX_FOREST_LEAF_PHYSICS_VERSION),
+                intFieldDefault(o, "forest_leaf_count", DEFAULT_FOREST_LEAF_COUNT,
+                        MIN_FOREST_LEAF_COUNT, MAX_FOREST_LEAF_COUNT),
+                intFieldDefault(o, "forest_leaf_substeps", DEFAULT_FOREST_LEAF_SUBSTEPS,
+                        MIN_FOREST_LEAF_SUBSTEPS, MAX_FOREST_LEAF_SUBSTEPS));
         config.validate(buffersPerLayer);
         config.validateModeFields();
         return config;
@@ -936,7 +971,8 @@ final class RunConfig {
                 workUnits, targetDurationMs, workerCount, burstPeriodCycles, burstLengthCycles,
                 burstWorkUnits, hwuiDrawOps, payload, coveragePermille, meshGrid, instanceCount,
                 shaderIterations, renderPasses, renderScalePermille, animateTransform,
-                forestBranchCount, forestShadowMapPx);
+                forestBranchCount, forestShadowMapPx, forestLeafPhysicsVersion,
+                forestLeafCount, forestLeafSubsteps);
     }
 
     private void validateModeFields() throws JSONException {
@@ -982,6 +1018,16 @@ final class RunConfig {
             throw new JSONException("forest_branch_count/forest_shadow_map_px apply only to payload "
                     + PAYLOAD_FOREST_GLES3 + " and must keep their defaults ("
                     + DEFAULT_FOREST_BRANCH_COUNT + ", " + DEFAULT_FOREST_SHADOW_MAP_PX + ")");
+        }
+        if (forestLeafPhysicsVersion == 0) {
+            if (forestLeafCount != 0 || forestLeafSubsteps != 0) {
+                throw new JSONException(
+                        "disabled forest leaf physics requires zero count and substeps");
+            }
+        } else if (!PAYLOAD_FOREST_GLES3.equals(payload) || forestLeafCount == 0
+                || forestLeafSubsteps == 0) {
+            throw new JSONException(
+                    "forest leaf physics requires forest_gles3, positive count and substeps");
         }
         if (workerCount < 1 || workerCount > MAX_WORKER_COUNT) {
             throw new JSONException("worker_count must be in [1, " + MAX_WORKER_COUNT + "]: "
@@ -1087,6 +1133,22 @@ final class RunConfig {
 
     int forestShadowMapPx() {
         return forestShadowMapPx;
+    }
+
+    int forestLeafPhysicsVersion() {
+        return forestLeafPhysicsVersion;
+    }
+
+    int forestLeafCount() {
+        return forestLeafCount;
+    }
+
+    int forestLeafSubsteps() {
+        return forestLeafSubsteps;
+    }
+
+    boolean hasForestLeaves() {
+        return isForestGles() && forestLeafPhysicsVersion == 1;
     }
 
     boolean isSfComposite() {
@@ -1430,6 +1492,11 @@ final class RunConfig {
             // exact canonical text and config_hash; other payloads are forced to the defaults.
             sb.append(";forest_branch_count=").append(forestBranchCount);
             sb.append(";forest_shadow_map_px=").append(forestShadowMapPx);
+            if (forestLeafPhysicsVersion != 0) {
+                sb.append(";forest_leaf_physics_version=").append(forestLeafPhysicsVersion);
+                sb.append(";forest_leaf_count=").append(forestLeafCount);
+                sb.append(";forest_leaf_substeps=").append(forestLeafSubsteps);
+            }
         }
         return sb.toString();
     }

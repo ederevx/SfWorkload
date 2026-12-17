@@ -442,8 +442,86 @@ final class ForestShaders {
             + "  outColor = vec4(c, 1.0);\n"
             + "}\n";
 
+    static final String LEAF_VERTEX =
+            "#version 300 es\n"
+            + "layout(location = 0) in vec2 aPos;\n"
+            + "layout(location = 1) in vec4 iLeafPosSize;\n"
+            + "layout(location = 2) in vec4 iLeafAnim;\n"
+            + "uniform mat4 uViewProj;\n"
+            + "uniform vec3 uCamRight;\n"
+            + "uniform vec3 uCamUp;\n"
+            + "uniform vec3 uCamForward;\n"
+            + "uniform vec3 uCamPos;\n"
+            + "out vec3 vWorldPos;\n"
+            + "out vec2 vUv;\n"
+            + "out float vTint;\n"
+            + "out vec3 vNormal;\n"
+            + "void main() {\n"
+            + "  float c = cos(iLeafAnim.x);\n"
+            + "  float s = sin(iLeafAnim.x);\n"
+            + "  float width = max(0.22, abs(cos(iLeafAnim.y)));\n"
+            + "  vec2 corner = vec2(aPos.x * width, aPos.y);\n"
+            + "  vec2 p = vec2(c * corner.x - s * corner.y, s * corner.x + c * corner.y);\n"
+            + "  vec3 center = iLeafPosSize.xyz;\n"
+            + "  float dist = length(center - uCamPos);\n"
+            + "  float sizeScale = mix(1.0, 0.45, smoothstep(12.0, 40.0, dist));\n"
+            + "  vec3 wp = center + (uCamRight * p.x + uCamUp * p.y)\n"
+            + "           * iLeafPosSize.w * sizeScale;\n"
+            + "  vWorldPos = wp;\n"
+            + "  float atlas = iLeafAnim.w;\n"
+            + "  vec2 cell = vec2(mod(atlas, 10.0), floor(atlas / 10.0));\n"
+            + "  vec2 uv = aPos * 0.5 + 0.5;\n"
+            + "  vUv = (cell + 0.02 + 0.96 * uv) / 10.0;\n"
+            + "  vTint = iLeafAnim.z;\n"
+            + "  vNormal = normalize(-uCamForward * 0.7 + uCamUp * 0.45);\n"
+            + "  gl_Position = uViewProj * vec4(wp, 1.0);\n"
+            + "}\n";
+
+    static final String LEAF_FRAGMENT =
+            "#version 300 es\n"
+            + FRAG_PRECISION
+            + TONEMAP
+            + "uniform sampler2D uFoliage;\n"
+            + "uniform vec3 uSunDir;\n"
+            + "uniform vec3 uCameraPos;\n"
+            + "uniform float uTime;\n"
+            + "uniform float uChecksum;\n"
+            + "uniform float uFogDensity;\n"
+            + "const float LEAF_CUTOFF = 0.48;\n"
+            + "in vec3 vWorldPos;\n"
+            + "in vec2 vUv;\n"
+            + "in float vTint;\n"
+            + "in vec3 vNormal;\n"
+            + "out vec4 outColor;\n"
+            + "void main() {\n"
+            + "  vec4 leaf = texture(uFoliage, vUv);\n"
+            + "  if (leaf.a < LEAF_CUTOFF) discard;\n"
+            + "  vec3 n = normalize(vNormal);\n"
+            + "  float nl = max(dot(n, uSunDir), 0.0);\n"
+            + "  float hemi = clamp(n.y * 0.5 + 0.5, 0.0, 1.0);\n"
+            + "  vec3 ambient = mix(vec3(0.17, 0.145, 0.105),\n"
+            + "                     vec3(0.34, 0.42, 0.50), hemi);\n"
+            + "  vec3 direct = vec3(1.08, 0.99, 0.83) * nl;\n"
+            + "  vec3 back = vec3(0.26, 0.32, 0.13) * 0.45\n"
+            + "              * max(-dot(n, uSunDir), 0.0);\n"
+            + "  vec3 albedo = leaf.rgb * (0.82 + 0.36 * vTint);\n"
+            + "  vec3 d = vWorldPos - uCameraPos;\n"
+            + "  float dist = length(d);\n"
+            + "  float heightFactor = clamp(1.0 - 0.045 * max(vWorldPos.y, 0.0), 0.55, 1.0);\n"
+            + "  float opticalDepth = max(dist - 5.0, 0.0) * uFogDensity * heightFactor;\n"
+            + "  float fog = clamp(opticalDepth / (1.0 + opticalDepth), 0.0, 0.62);\n"
+            + "  vec3 c = mix(albedo * (ambient + direct + back),\n"
+            + "               vec3(0.60, 0.68, 0.74), fog);\n"
+            + "  c *= 0.985 + 0.015 * sin(uChecksum * 0.001 + uTime);\n"
+            + "  outColor = vec4(tonemap(c), 1.0);\n"
+            + "}\n";
+
     static String hashes() {
-        return "shadow_terrain_vertex=" + sha256(SHADOW_TERRAIN_VERTEX)
+        return hashes(false);
+    }
+
+    static String hashes(boolean includeLeaves) {
+        String base = "shadow_terrain_vertex=" + sha256(SHADOW_TERRAIN_VERTEX)
                 + ";shadow_terrain_fragment=" + sha256(SHADOW_TERRAIN_FRAGMENT)
                 + ";shadow_tree_vertex=" + sha256(SHADOW_TREE_VERTEX)
                 + ";shadow_tree_fragment=" + sha256(SHADOW_TREE_FRAGMENT)
@@ -455,6 +533,11 @@ final class ForestShaders {
                 + ";sky_fragment=" + sha256(SKY_FRAGMENT)
                 + ";post_vertex=" + sha256(POST_VERTEX)
                 + ";post_fragment=" + sha256(POST_FRAGMENT);
+        if (!includeLeaves) {
+            return base;
+        }
+        return base + ";leaf_vertex=" + sha256(LEAF_VERTEX)
+                + ";leaf_fragment=" + sha256(LEAF_FRAGMENT);
     }
 
     private static String sha256(String text) {

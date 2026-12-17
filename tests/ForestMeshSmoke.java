@@ -137,16 +137,23 @@ public final class ForestMeshSmoke {
                 {"sky.frag", ForestShaders.SKY_FRAGMENT},
                 {"post.vert", ForestShaders.POST_VERTEX},
                 {"post.frag", ForestShaders.POST_FRAGMENT},
+                {"leaf.vert", ForestShaders.LEAF_VERTEX},
+                {"leaf.frag", ForestShaders.LEAF_FRAGMENT},
         };
-        String hashes = ForestShaders.hashes();
-        check(hashes.equals(ForestShaders.hashes()), "shader hash determinism");
-        String[] entries = hashes.split(";");
-        check(entries.length == 12, "shader hash entry count " + entries.length);
-        for (String entry : entries) {
-            String[] pair = entry.split("=");
-            check(pair.length == 2 && pair[1].matches("[0-9a-f]{64}"),
-                    "shader hash entry format: " + entry);
-        }
+        String legacyHashes = ForestShaders.hashes();
+        check(legacyHashes.equals(ForestShaders.hashes(false)), "legacy shader hash determinism");
+        check(legacyHashes.equals(ForestShaders.hashes()), "legacy shader hash list");
+        String enabledHashes = ForestShaders.hashes(true);
+        check(enabledHashes.startsWith(legacyHashes + ";"),
+                "enabled shader hashes extend legacy list");
+        String[] legacyEntries = legacyHashes.split(";");
+        check(legacyEntries.length == 12,
+                "legacy shader hash entry count " + legacyEntries.length);
+        validateShaderEntries(legacyEntries);
+        String[] enabledEntries = enabledHashes.split(";");
+        check(enabledEntries.length == 14,
+                "enabled shader hash entry count " + enabledEntries.length);
+        validateShaderEntries(enabledEntries);
         for (String[] shader : shaderList) {
             check(shader[1].startsWith("#version 300 es\n"),
                     shader[0] + " must begin with #version 300 es");
@@ -157,10 +164,193 @@ public final class ForestMeshSmoke {
             }
         }
 
+        checkLeafPhysics();
+
         System.out.println("OK: forest mesh/shader/texture smoke ("
                 + grids.length * branches.length * seeds.length + " meshes, "
                 + treeCounts.length + " tree counts, " + shaderList.length
                 + " shader sources, 3 material textures)");
+    }
+
+    private static void validateShaderEntries(String[] entries) {
+        for (String entry : entries) {
+            String[] pair = entry.split("=");
+            check(pair.length == 2 && pair[1].matches("[0-9a-f]{64}"),
+                    "shader hash entry format: " + entry);
+        }
+    }
+
+    private static void checkLeafPhysics() {
+        ForestMesh mesh = ForestMesh.build(32, 4, 1);
+        int trees = 32;
+
+        ForestLeaves a = new ForestLeaves(512, 2, 12345, mesh, trees);
+        ForestLeaves b = new ForestLeaves(512, 2, 12345, mesh, trees);
+        stepLeavesRange(a, 1, 60, 2);
+        stepLeavesRange(b, 1, 60, 2);
+        checkSamePacked(a, b, "independent determinism");
+        check(a.stateHash() == b.stateHash(), "independent state hash determinism");
+        check(a.stateFinite(), "independent state finite");
+
+        ForestLeaves otherSeed = new ForestLeaves(512, 2, 12346, mesh, trees);
+        stepLeavesRange(otherSeed, 1, 60, 2);
+        check(a.stateHash() != otherSeed.stateHash(), "different seed must change state");
+
+        for (int count : new int[] {512, 8191}) {
+            ForestLeaves one = new ForestLeaves(count, 2, 7, mesh, trees);
+            ForestLeaves two = new ForestLeaves(count, 2, 7, mesh, trees);
+            ForestLeaves four = new ForestLeaves(count, 2, 7, mesh, trees);
+            ForestLeaves reverse = new ForestLeaves(count, 2, 7, mesh, trees);
+            for (long seq = 1; seq <= 24; seq++) {
+                one.stepSlice(0, 1, seq);
+                two.stepSlice(0, 2, seq);
+                two.stepSlice(1, 2, seq);
+                for (int w = 0; w < 4; w++) {
+                    four.stepSlice(w, 4, seq);
+                }
+                for (int w = 3; w >= 0; w--) {
+                    reverse.stepSlice(w, 4, seq);
+                }
+            }
+            checkSamePacked(one, two, "two-worker partition " + count);
+            checkSamePacked(one, four, "four-worker partition " + count);
+            checkSamePacked(one, reverse, "reverse worker order " + count);
+            check(one.stateHash() == two.stateHash()
+                            && one.stateHash() == four.stateHash()
+                            && one.stateHash() == reverse.stateHash(),
+                    "partition state hash " + count);
+            check(one.stateFinite(), "partition state finite " + count);
+        }
+
+        ForestMesh smallMesh = ForestMesh.build(4, 4, 1);
+        ForestLeaves terrain = new ForestLeaves(64, 2, 1, smallMesh, 4);
+        checkTerrainInterpolation(terrain, smallMesh);
+
+        ForestLeaves fallA = new ForestLeaves(64, 4, 99, mesh, trees);
+        ForestLeaves fallB = new ForestLeaves(64, 4, 99, mesh, trees);
+        stepLeavesRange(fallA, 1, 600, 2);
+        stepLeavesRange(fallB, 1, 600, 2);
+        int respawned = 0;
+        for (int i = 0; i < 64; i++) {
+            check(fallA.generation(i) == fallB.generation(i), "respawn determinism " + i);
+            if (fallA.generation(i) > 0) {
+                respawned++;
+            }
+        }
+        check(respawned > 0, "expected at least one respawn within 600 callbacks");
+        check(fallA.stateHash() == fallB.stateHash(), "respawn state hash determinism");
+
+        ForestLeaves boundary = new ForestLeaves(256, 2, 3, mesh, trees);
+        ForestLeaves oneShot = new ForestLeaves(256, 2, 3, mesh, trees);
+        stepLeavesRange(boundary, 1, 300, 2);
+        stepLeavesRange(boundary, 301, 600, 2);
+        stepLeavesRange(oneShot, 1, 600, 2);
+        checkSamePacked(boundary, oneShot, "warmup boundary continuity");
+        check(boundary.stateHash() == oneShot.stateHash(), "warmup boundary state hash");
+
+        int[] substepList = {2, 4, 8};
+        long[] substepHashes = new long[substepList.length];
+        for (int idx = 0; idx < substepList.length; idx++) {
+            int substeps = substepList[idx];
+            ForestLeaves sim = new ForestLeaves(128, substeps, 5, mesh, trees);
+            float expectedInterval = 1f / ForestLeaves.SIMULATION_HZ;
+            check(Math.abs(sim.testStepDt() * substeps - expectedInterval) < 1e-7f,
+                    "substeps advance one 60 Hz interval: " + substeps);
+            stepLeavesRange(sim, 1, 20, 2);
+            check(sim.stateFinite(), "substep state finite " + substeps);
+            substepHashes[idx] = sim.stateHash();
+        }
+        check(substepHashes[0] != substepHashes[1]
+                        && substepHashes[1] != substepHashes[2]
+                        && substepHashes[0] != substepHashes[2],
+                "different substep resolutions produce distinct state");
+
+        ForestLeaves max = new ForestLeaves(16384, 8, 1, mesh, trees);
+        check(max.count() == 16384, "maximum leaf count");
+        check(max.instanceData().length == 16384 * ForestLeaves.INSTANCE_FLOATS,
+                "maximum leaf instance array");
+        stepLeaves(max, 4, 1);
+        check(max.stateFinite(), "maximum leaf state finite");
+
+        final int fullCount = 8192;
+        final int fullSubsteps = 2;
+        ForestLeaves full = new ForestLeaves(fullCount, fullSubsteps, 1, mesh, trees);
+        stepLeavesRange(full, 1, 2100, 2);
+        check(full.stateFinite(), "full 2100-callback state finite");
+        long integrations = (long) fullCount * fullSubsteps * 2100L;
+        System.out.println("OK: leaf physics full-run stateHash="
+                + Long.toHexString(full.stateHash()) + " integrations=" + integrations
+                + " respawnGenerationSum=" + generationSum(full));
+    }
+
+    private static void stepLeaves(ForestLeaves leaves, int workers, long sequence) {
+        for (int w = 0; w < workers; w++) {
+            leaves.stepSlice(w, workers, sequence);
+        }
+    }
+
+    private static void stepLeavesRange(ForestLeaves leaves, long firstSequence,
+            long lastSequence, int workers) {
+        for (long seq = firstSequence; seq <= lastSequence; seq++) {
+            stepLeaves(leaves, workers, seq);
+        }
+    }
+
+    private static void checkSamePacked(ForestLeaves a, ForestLeaves b, String label) {
+        float[] pa = a.instanceData();
+        float[] pb = b.instanceData();
+        check(pa.length == pb.length, label + " packed length");
+        for (int i = 0; i < pa.length; i++) {
+            check(Float.floatToIntBits(pa[i]) == Float.floatToIntBits(pb[i]),
+                    label + " packed differs at " + i);
+        }
+    }
+
+    private static long generationSum(ForestLeaves leaves) {
+        long total = 0L;
+        for (int i = 0; i < leaves.count(); i++) {
+            total += leaves.generation(i);
+        }
+        return total;
+    }
+
+    private static void checkTerrainInterpolation(ForestLeaves sim, ForestMesh mesh) {
+        int grid = mesh.grid;
+        float extent = ForestMesh.TERRAIN_HALF_EXTENT;
+        float cell = 2f * extent / grid;
+        int side = grid + 1;
+        for (int iz = 0; iz <= grid; iz++) {
+            for (int ix = 0; ix <= grid; ix++) {
+                float x = -extent + ix * cell;
+                float z = -extent + iz * cell;
+                float expected = mesh.terrainVertices.get(
+                        (iz * side + ix) * ForestMesh.TERRAIN_FLOATS + 1);
+                check(Math.abs(sim.terrainHeight(x, z) - expected) <= 1e-5f,
+                        "terrain vertex height mismatch at " + ix + "," + iz);
+            }
+        }
+        int ix = 1;
+        int iz = 2;
+        float a = mesh.terrainVertices.get(
+                (iz * side + ix) * ForestMesh.TERRAIN_FLOATS + 1);
+        float b = mesh.terrainVertices.get(
+                (iz * side + ix + 1) * ForestMesh.TERRAIN_FLOATS + 1);
+        float c = mesh.terrainVertices.get(
+                ((iz + 1) * side + ix) * ForestMesh.TERRAIN_FLOATS + 1);
+        float d = mesh.terrainVertices.get(
+                ((iz + 1) * side + ix + 1) * ForestMesh.TERRAIN_FLOATS + 1);
+        float x0 = -extent + ix * cell;
+        float z0 = -extent + iz * cell;
+        float u = 0.25f;
+        float v = 0.25f;
+        float expectedLow = a + u * (b - a) + v * (c - a);
+        check(Math.abs(sim.terrainHeight(x0 + u * cell, z0 + v * cell) - expectedLow)
+                <= 1e-4f, "terrain lower triangle interior");
+        u = 0.7f;
+        v = 0.6f;
+        float expectedHigh = d + (1f - u) * (c - d) + (1f - v) * (b - d);
+        check(Math.abs(sim.terrainHeight(x0 + u * cell, z0 + v * cell) - expectedHigh)
+                <= 1e-4f, "terrain upper triangle interior");
     }
 
     private static void checkTreeSeams(ForestMesh mesh) {

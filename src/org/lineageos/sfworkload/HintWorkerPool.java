@@ -635,8 +635,11 @@ final class HintWorkerPool {
         }
         if (engine != null) {
             long geometryChecksum = mix64(cycle.seed ^ (cycle.sequence * 0xD1B54A32D192ED03L));
-            engine.fillInstanceSlice(index, workerCount, cycle.sequence, cycle.seed,
-                    geometryChecksum);
+            long leafChecksum = engine.fillInstanceSlice(index, workerCount, cycle.sequence,
+                    cycle.seed, geometryChecksum);
+            if (leafChecksum != 0L) {
+                cycle.checksums.set(index, mix64(cycle.checksums.get(index) ^ leafChecksum));
+            }
         }
     }
 

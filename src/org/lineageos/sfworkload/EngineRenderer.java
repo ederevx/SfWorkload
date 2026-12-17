@@ -351,17 +351,17 @@ final class EngineRenderer implements AutoCloseable {
     }
 
     /** Fills this worker's deterministic slice of the preallocated instance transform array. */
-    void fillInstanceSlice(int workerIndex, int workerCount, long sequence, long seed,
+    long fillInstanceSlice(int workerIndex, int workerCount, long sequence, long seed,
             long checksum) {
         if (forest != null) {
             if (workerCount > 0) {
-                forest.fillInstanceSlice(workerIndex, workerCount, sequence);
+                return forest.fillInstanceSlice(workerIndex, workerCount, sequence);
             }
-            return;
+            return 0L;
         }
         float[] data = instanceData;
         if (data == null || workerCount <= 0) {
-            return;
+            return 0L;
         }
         for (int i = Math.max(0, workerIndex); i < config.instanceCount(); i += workerCount) {
             long state = mix64(seed ^ sequence * 0xD1B54A32D192ED03L
@@ -376,6 +376,7 @@ final class EngineRenderer implements AutoCloseable {
             data[offset + 2] = z;
             data[offset + 3] = rotation;
         }
+        return 0L;
     }
 
     /** Renders one measured cycle; only a successful swap sets {@link RenderResult#success}. */
@@ -495,7 +496,8 @@ final class EngineRenderer implements AutoCloseable {
     }
 
     String shaderHashes() {
-        return forest != null ? ForestShaders.hashes() : EngineShaders.hashes();
+        return forest != null ? ForestShaders.hashes(config.hasForestLeaves())
+                : EngineShaders.hashes();
     }
 
     String shaderCompileStatus() {

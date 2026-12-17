@@ -235,7 +235,23 @@ final class ModeRun implements Choreographer.VsyncCallback {
             evidence.putSummaryLong("forest_foliage_vertices", ForestMesh.foliageVertexCount(b));
             evidence.putSummaryLong("forest_foliage_indices", ForestMesh.foliageIndexCount(b));
             evidence.putSummaryLong("forest_draw_calls_per_frame",
-                    RunConfig.forestDrawCallsPerFrame(config.renderPasses()));
+                    config.forestDrawCallsPerFrame());
+            if (config.hasForestLeaves()) {
+                evidence.putSummaryLong("forest_leaf_physics_version",
+                        config.forestLeafPhysicsVersion());
+                evidence.putSummaryLong("forest_leaf_count",
+                        config.forestLeafCount());
+                evidence.putSummaryLong("forest_leaf_substeps",
+                        config.forestLeafSubsteps());
+                evidence.putSummaryLong("forest_leaf_simulation_hz",
+                        ForestLeaves.SIMULATION_HZ);
+                evidence.putSummaryLong("forest_leaf_integrations_per_frame",
+                        (long) config.forestLeafCount() * config.forestLeafSubsteps());
+                evidence.putSummaryLong("forest_leaf_draw_calls_per_frame",
+                        config.renderPasses() - 1);
+                evidence.putSummaryLong("forest_completed_instances_per_frame",
+                        config.forestCompletedInstancesPerFrame());
+            }
         }
         evidence.putSummaryLong("layer_count", config.layerCount());
         evidence.putSummaryString("config_hash", config.configHash());
@@ -1009,10 +1025,9 @@ final class ModeRun implements Choreographer.VsyncCallback {
                                 >= config.instanceCount() * config.renderPasses();
                 if (config.isForestGles()) {
                     drawn = drawn
-                            && row.drawCalls == RunConfig.forestDrawCallsPerFrame(
-                                    config.renderPasses())
+                            && row.drawCalls == config.forestDrawCallsPerFrame()
                             && row.completedInstances
-                                    == config.instanceCount() * config.renderPasses();
+                                    == config.forestCompletedInstancesPerFrame();
                 }
             }
             boolean checksumOk = hwui || row.renderedChecksum == row.resultChecksum;
