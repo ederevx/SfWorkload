@@ -1,7 +1,7 @@
 /*
- * Copyright (C) 2026 The LineageOS Project
+ * Copyright (c) 2026 Edrick Sinsuan
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: MIT
  */
 package org.lineageos.sfworkload;
 
@@ -756,11 +756,11 @@ final class ModeRun implements Choreographer.VsyncCallback {
                 error = "engine render/swap did not complete";
             }
         } else if (config.isHwuiAgs()) {
-            producerTid = view == null ? -1L : view.lastDrawTid();
-            surfaceGeneration = -1;
             boolean drawn = row.drawStartNs > 0L && row.drawEndNs >= row.drawStartNs
                     && row.renderedSequence == row.sequence
                     && row.renderedChecksum == row.resultChecksum;
+            producerTid = drawn && view != null ? view.lastDrawTid() : -1L;
+            surfaceGeneration = -1;
             renderStartNs = row.drawStartNs;
             geometryEndNs = -1L;
             drawEndNs = row.drawEndNs;

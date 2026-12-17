@@ -158,6 +158,17 @@ def main():
                    "glDrawElements", "glUniform1f", "glUniform4f"):
         if needle not in engine:
             fail(f"EngineRenderer missing {needle}")
+    shaders = (ROOT / "src/org/lineageos/sfworkload/EngineShaders.java").read_text()
+    if "layout(location = 0) in vec3 aPosition" not in shaders or "layout(location = 1) in vec3 aNormal" not in shaders or "layout(location = 0) in vec2 aPos" not in shaders:
+        fail("EngineShaders must bind explicit vertex attribute locations")
+    if "glDrawElementsInstanced" in engine:
+        fail("EngineRenderer does not implement instanced draws; SCHEMA must match")
+    if 'RENDER_HEADER' not in mode_evidence:
+        fail("render header missing")
+    for license_path in (ROOT / "src/org/lineageos/sfworkload/EngineRenderer.java", ROOT / "src/org/lineageos/sfworkload/ModeRun.java"):
+        text = license_path.read_text()
+        if "SPDX-License-Identifier: MIT" not in text or "Apache-2.0" in text:
+            fail(f"{license_path.name}: expected MIT SPDX header")
     for forbidden in ("glReadPixels", "glFinish", "GLSurfaceView"):
         if forbidden in engine:
             fail(f"EngineRenderer contains forbidden {forbidden}")

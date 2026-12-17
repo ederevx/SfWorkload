@@ -1,7 +1,7 @@
 /*
- * Copyright (C) 2026 The LineageOS Project
+ * Copyright (c) 2026 Edrick Sinsuan
  *
- * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: MIT
  */
 package org.lineageos.sfworkload;
 
@@ -24,7 +24,8 @@ import java.nio.FloatBuffer;
  * EGL/GLES3 renderer owned by persistent worker 0 for the engine_gles3 payload.
  *
  * <p>All GL objects, shaders, buffers and textures are created during {@link #initialize} and
- * reused; the measured path performs no shader compilation, allocation, readback or forced sync.
+ * reused; the measured path performs no GL object/buffer allocation, shader compilation, readback
+ * or forced sync.
  */
 final class EngineRenderer implements AutoCloseable {
 
@@ -87,6 +88,7 @@ final class EngineRenderer implements AutoCloseable {
 
     private final float[] mvp = new float[16];
     private final float[] quadData = {-1f, -1f, 1f, -1f, -1f, 1f, 1f, 1f};
+    private final RenderResult renderResult = new RenderResult();
 
     EngineRenderer(RunConfig config) {
         this.config = config;
@@ -178,6 +180,15 @@ final class EngineRenderer implements AutoCloseable {
             finalTex = GLES30.glGetUniformLocation(finalProgram, "uTex");
             finalTime = GLES30.glGetUniformLocation(finalProgram, "uTime");
             finalChecksum = GLES30.glGetUniformLocation(finalProgram, "uChecksum");
+            requireUniform(sceneMvp, "uMvp");
+            requireUniform(sceneInstance, "uInstance");
+            requireUniform(sceneTime, "uTime");
+            requireUniform(sceneIterations, "uIterations");
+            requireUniform(sceneSequence, "uSequence");
+            requireUniform(sceneChecksum, "uChecksum");
+            requireUniform(finalTex, "uTex");
+            requireUniform(finalTime, "uTime");
+            requireUniform(finalChecksum, "uChecksum");
             shaderCompileStatus = "ok";
 
             mesh = EngineMesh.build(config.meshGrid());
@@ -310,10 +321,24 @@ final class EngineRenderer implements AutoCloseable {
         return shader;
     }
 
+    private static void requireUniform(int location, String name) {
+        if (location < 0) {
+            throw new IllegalStateException("shader uniform missing or optimized out: " + name);
+        }
+    }
+
     private static void checkGl(String step) {
         int error = GLES20.glGetError();
         if (error != GLES20.GL_NO_ERROR) {
             throw new IllegalStateException(step + " GL error 0x" + Integer.toHexString(error));
+        }
+    }
+
+    private static void checkGl(int pass) {
+        int error = GLES20.glGetError();
+        if (error != GLES20.GL_NO_ERROR) {
+            throw new IllegalStateException("scene pass " + pass + " GL error 0x"
+                    + Integer.toHexString(error));
         }
     }
 
@@ -341,10 +366,17 @@ final class EngineRenderer implements AutoCloseable {
 
     /** Renders one measured cycle; only a successful swap sets {@link RenderResult#success}. */
     RenderResult render(long frameIndex, long seed, long checksum, long deadlineNs) {
-        RenderResult result = new RenderResult();
+        RenderResult result = renderResult;
         result.renderStartNs = SystemClock.uptimeNanos();
+        result.drawEndNs = -1L;
+        result.swapStartNs = -1L;
+        result.swapEndNs = -1L;
+        result.drawCalls = 0;
         result.passes = config.renderPasses();
+        result.completedInstances = 0;
         result.checksum = checksum;
+        result.success = false;
+        result.error = null;
         if (!initialized) {
             result.error = "engine renderer is not initialized";
             return result;
@@ -396,7 +428,7 @@ final class EngineRenderer implements AutoCloseable {
                     result.drawCalls++;
                     result.completedInstances++;
                 }
-                checkGl("scene pass " + pass);
+                checkGl(pass);
             }
             int last = (passes - 1) % 2;
             GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0);
