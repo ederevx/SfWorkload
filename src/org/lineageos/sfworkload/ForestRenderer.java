@@ -45,6 +45,7 @@ final class ForestRenderer {
     /** 0 terrain vbo, 1 terrain ibo, 2 wood vbo, 3 wood ibo, 4 foliage vbo, 5 foliage ibo,
      *  6 instance vbo, 7 quad vbo. */
     private final int[] vbo = new int[8];
+    private final int[] materialTextures = new int[3];
     private int shadowFbo;
     private int shadowTex;
     private int shadowPx;
@@ -58,6 +59,8 @@ final class ForestRenderer {
     private int shtTime;
     private int shtWind;
     private int shtMaterialPass;
+    private int shtCameraPos;
+    private int shtFoliage;
 
     private int terViewProj;
     private int terShadowMatrix;
@@ -70,6 +73,7 @@ final class ForestRenderer {
     private int terFogDensity;
     private int terShadowTexel;
     private int terShadowMap;
+    private int terGround;
 
     private int treeViewProj;
     private int treeShadowMatrix;
@@ -84,6 +88,8 @@ final class ForestRenderer {
     private int treeShadowMap;
     private int treeWind;
     private int treeMaterialPass;
+    private int treeBark;
+    private int treeFoliage;
 
     private int skyCamRight;
     private int skyCamUp;
@@ -96,7 +102,6 @@ final class ForestRenderer {
     private int postSceneA;
     private int postSceneB;
     private int postBlend;
-    private int postTexel;
     private int postTime;
     private int postChecksum;
 
@@ -151,6 +156,8 @@ final class ForestRenderer {
         shtTime = uniform(shadowTreeProg, "uTime");
         shtWind = uniform(shadowTreeProg, "uWind");
         shtMaterialPass = uniform(shadowTreeProg, "uMaterialPass");
+        shtCameraPos = uniform(shadowTreeProg, "uCameraPos");
+        shtFoliage = uniform(shadowTreeProg, "uFoliage");
 
         terViewProj = uniform(terrainProg, "uViewProj");
         terShadowMatrix = uniform(terrainProg, "uShadowMatrix");
@@ -163,6 +170,7 @@ final class ForestRenderer {
         terFogDensity = uniform(terrainProg, "uFogDensity");
         terShadowTexel = uniform(terrainProg, "uShadowTexel");
         terShadowMap = uniform(terrainProg, "uShadowMap");
+        terGround = uniform(terrainProg, "uGround");
 
         treeViewProj = uniform(treeProg, "uViewProj");
         treeShadowMatrix = uniform(treeProg, "uShadowMatrix");
@@ -177,6 +185,8 @@ final class ForestRenderer {
         treeShadowMap = uniform(treeProg, "uShadowMap");
         treeWind = uniform(treeProg, "uWind");
         treeMaterialPass = uniform(treeProg, "uMaterialPass");
+        treeBark = uniform(treeProg, "uBark");
+        treeFoliage = uniform(treeProg, "uFoliage");
 
         skyCamRight = uniform(skyProg, "uCamRight");
         skyCamUp = uniform(skyProg, "uCamUp");
@@ -189,14 +199,18 @@ final class ForestRenderer {
         postSceneA = uniform(postProg, "uSceneA");
         postSceneB = uniform(postProg, "uSceneB");
         postBlend = uniform(postProg, "uBlend");
-        postTexel = uniform(postProg, "uTexel");
         postTime = uniform(postProg, "uTime");
         postChecksum = uniform(postProg, "uChecksum");
 
+        GLES30.glUseProgram(shadowTreeProg);
+        GLES30.glUniform1i(shtFoliage, 5);
         GLES30.glUseProgram(terrainProg);
         GLES30.glUniform1i(terShadowMap, 1);
+        GLES30.glUniform1i(terGround, 4);
         GLES30.glUseProgram(treeProg);
         GLES30.glUniform1i(treeShadowMap, 1);
+        GLES30.glUniform1i(treeBark, 3);
+        GLES30.glUniform1i(treeFoliage, 5);
         GLES30.glUseProgram(postProg);
         GLES30.glUniform1i(postSceneA, 0);
         GLES30.glUniform1i(postSceneB, 2);
@@ -204,6 +218,7 @@ final class ForestRenderer {
 
         mesh = ForestMesh.build(config.meshGrid(), config.forestBranchCount(), config.seed());
         createGeometry();
+        createMaterialTextures();
         createShadowMap();
         setupLightMatrices();
         instanceUpload = ByteBuffer.allocateDirect(
@@ -245,12 +260,7 @@ final class ForestRenderer {
         GLES30.glBindBuffer(GLES30.GL_ELEMENT_ARRAY_BUFFER, vbo[3]);
         GLES30.glBufferData(GLES30.GL_ELEMENT_ARRAY_BUFFER,
                 mesh.woodIndexCount * Short.BYTES, mesh.woodIndices, GLES30.GL_STATIC_DRAW);
-        GLES30.glEnableVertexAttribArray(0);
-        GLES30.glVertexAttribPointer(0, 3, GLES30.GL_FLOAT, false, treeStride, 0);
-        GLES30.glEnableVertexAttribArray(1);
-        GLES30.glVertexAttribPointer(1, 3, GLES30.GL_FLOAT, false, treeStride, 3 * Float.BYTES);
-        GLES30.glEnableVertexAttribArray(2);
-        GLES30.glVertexAttribPointer(2, 2, GLES30.GL_FLOAT, false, treeStride, 6 * Float.BYTES);
+        bindTreeAttributes(treeStride);
         GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, vbo[6]);
         GLES30.glBufferData(GLES30.GL_ARRAY_BUFFER,
                 instanceData.length * Float.BYTES, null, GLES30.GL_DYNAMIC_DRAW);
@@ -265,12 +275,7 @@ final class ForestRenderer {
         GLES30.glBufferData(GLES30.GL_ELEMENT_ARRAY_BUFFER,
                 mesh.foliageIndexCount * Short.BYTES, mesh.foliageIndices,
                 GLES30.GL_STATIC_DRAW);
-        GLES30.glEnableVertexAttribArray(0);
-        GLES30.glVertexAttribPointer(0, 3, GLES30.GL_FLOAT, false, treeStride, 0);
-        GLES30.glEnableVertexAttribArray(1);
-        GLES30.glVertexAttribPointer(1, 3, GLES30.GL_FLOAT, false, treeStride, 3 * Float.BYTES);
-        GLES30.glEnableVertexAttribArray(2);
-        GLES30.glVertexAttribPointer(2, 2, GLES30.GL_FLOAT, false, treeStride, 6 * Float.BYTES);
+        bindTreeAttributes(treeStride);
         GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, vbo[6]);
         bindInstanceAttributes();
 
@@ -288,6 +293,19 @@ final class ForestRenderer {
         GLES30.glBindBuffer(GLES30.GL_ELEMENT_ARRAY_BUFFER, 0);
     }
 
+    private static void bindTreeAttributes(int treeStride) {
+        GLES30.glEnableVertexAttribArray(0);
+        GLES30.glVertexAttribPointer(0, 3, GLES30.GL_FLOAT, false, treeStride, 0);
+        GLES30.glEnableVertexAttribArray(1);
+        GLES30.glVertexAttribPointer(1, 3, GLES30.GL_FLOAT, false, treeStride, 3 * Float.BYTES);
+        GLES30.glEnableVertexAttribArray(2);
+        GLES30.glVertexAttribPointer(2, 2, GLES30.GL_FLOAT, false, treeStride, 6 * Float.BYTES);
+        GLES30.glEnableVertexAttribArray(6);
+        GLES30.glVertexAttribPointer(6, 2, GLES30.GL_FLOAT, false, treeStride, 8 * Float.BYTES);
+        GLES30.glEnableVertexAttribArray(7);
+        GLES30.glVertexAttribPointer(7, 3, GLES30.GL_FLOAT, false, treeStride, 10 * Float.BYTES);
+    }
+
     private void bindInstanceAttributes() {
         int stride = ForestMesh.INSTANCE_FLOATS * Float.BYTES;
         GLES30.glEnableVertexAttribArray(3);
@@ -299,6 +317,36 @@ final class ForestRenderer {
         GLES30.glEnableVertexAttribArray(5);
         GLES30.glVertexAttribPointer(5, 4, GLES30.GL_FLOAT, false, stride, 8 * Float.BYTES);
         GLES30.glVertexAttribDivisor(5, 1);
+    }
+
+    private void createMaterialTextures() {
+        int[] textures = new int[3];
+        GLES30.glGenTextures(3, textures, 0);
+        System.arraycopy(textures, 0, materialTextures, 0, 3);
+        uploadMaterial(materialTextures[0], ForestTextures.bark(config.seed()));
+        uploadMaterial(materialTextures[1], ForestTextures.ground(config.seed()));
+        uploadMaterial(materialTextures[2], ForestTextures.foliage(config.seed()));
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, 0);
+    }
+
+    private static void uploadMaterial(int texture, ForestTextures.Texture data) {
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, texture);
+        GLES30.glTexStorage2D(GLES30.GL_TEXTURE_2D, data.levels.length,
+                GLES30.GL_RGBA8, data.width, data.height);
+        for (int level = 0; level < data.levels.length; level++) {
+            int width = Math.max(1, data.width >> level);
+            int height = Math.max(1, data.height >> level);
+            GLES30.glTexSubImage2D(GLES30.GL_TEXTURE_2D, level, 0, 0, width, height,
+                    GLES30.GL_RGBA, GLES30.GL_UNSIGNED_BYTE, data.levels[level]);
+        }
+        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MIN_FILTER,
+                GLES30.GL_LINEAR_MIPMAP_LINEAR);
+        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MAG_FILTER,
+                GLES30.GL_LINEAR);
+        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_S,
+                GLES30.GL_REPEAT);
+        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_T,
+                GLES30.GL_REPEAT);
     }
 
     private void createShadowMap() {
@@ -340,7 +388,7 @@ final class ForestRenderer {
 
     private void setupLightMatrices() {
         Matrix.setLookAtM(lightView, 0,
-                -SUN_DIR[0] * 45f, -SUN_DIR[1] * 45f, -SUN_DIR[2] * 45f,
+                SUN_DIR[0] * 45f, SUN_DIR[1] * 45f, SUN_DIR[2] * 45f,
                 0f, 0f, 0f, 0f, 1f, 0f);
         Matrix.orthoM(lightProj, 0, -30f, 30f, -30f, 30f, 1f, 100f);
         Matrix.multiplyMM(lightViewProj, 0, lightProj, 0, lightView, 0);
@@ -475,6 +523,12 @@ final class ForestRenderer {
         GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, 0);
         GLES30.glActiveTexture(GLES30.GL_TEXTURE2);
         GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, 0);
+        GLES30.glActiveTexture(GLES30.GL_TEXTURE3);
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, materialTextures[0]);
+        GLES30.glActiveTexture(GLES30.GL_TEXTURE4);
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, materialTextures[1]);
+        GLES30.glActiveTexture(GLES30.GL_TEXTURE5);
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, materialTextures[2]);
 
         GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, shadowFbo);
         GLES30.glViewport(0, 0, shadowPx, shadowPx);
@@ -485,7 +539,7 @@ final class ForestRenderer {
         GLES30.glDisable(GLES30.GL_CULL_FACE);
         GLES30.glClear(GLES30.GL_DEPTH_BUFFER_BIT);
         GLES30.glEnable(GLES30.GL_POLYGON_OFFSET_FILL);
-        GLES30.glPolygonOffset(2f, 4f);
+        GLES30.glPolygonOffset(1f, 2f);
 
         GLES30.glUseProgram(shadowTerrainProg);
         GLES30.glUniformMatrix4fv(stLightViewProj, 1, false, lightViewProj, 0);
@@ -498,6 +552,7 @@ final class ForestRenderer {
         GLES30.glUniformMatrix4fv(shtLightViewProj, 1, false, lightViewProj, 0);
         GLES30.glUniform1f(shtTime, time);
         GLES30.glUniform1f(shtWind, WIND);
+        GLES30.glUniform3f(shtCameraPos, eye[0], eye[1], eye[2]);
         GLES30.glUniform1i(shtMaterialPass, 0);
         GLES30.glBindVertexArray(woodVao);
         GLES30.glDrawElementsInstanced(GLES30.GL_TRIANGLES, mesh.woodIndexCount,
@@ -588,7 +643,6 @@ final class ForestRenderer {
         GLES30.glActiveTexture(GLES30.GL_TEXTURE2);
         GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, tex[prev]);
         GLES30.glUniform1f(postBlend, passes >= 3 ? 0.5f : 0f);
-        GLES30.glUniform2f(postTexel, 1f / fboW, 1f / fboH);
         GLES30.glUniform1f(postTime, time);
         GLES30.glUniform1f(postChecksum, (float) (checksum & 0xffffffL));
         GLES30.glBindVertexArray(quadVao);
@@ -644,6 +698,12 @@ final class ForestRenderer {
             int[] framebuffers = {shadowFbo};
             GLES30.glDeleteFramebuffers(1, framebuffers, 0);
             shadowFbo = 0;
+        }
+        if (materialTextures[0] != 0 || materialTextures[1] != 0 || materialTextures[2] != 0) {
+            GLES30.glDeleteTextures(3, materialTextures, 0);
+            materialTextures[0] = 0;
+            materialTextures[1] = 0;
+            materialTextures[2] = 0;
         }
     }
 
