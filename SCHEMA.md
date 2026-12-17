@@ -162,9 +162,10 @@ workers). `target_duration_ms` is constant for the whole session and is passed t
   1 shader iteration, 5 s warmup, 30 s measured, 1 repetition, differing in
   `render_scale_permille`).
   With `forest_leaf_physics_version=1`, the payload additionally integrates
-  `forest_leaf_count` seeded particles per callback in `forest_leaf_substeps`
-  equal substeps of one 60 Hz interval (`1 / (60 * forest_leaf_substeps)` s
-  each, using continuous callback sequence). Particle state lives in primitive
+  `forest_leaf_count` seeded particles per callback over one 1/60-second
+  simulated interval with `forest_leaf_substeps` equal substeps
+  (`1 / (60 * forest_leaf_substeps)` s each, using continuous callback
+  sequence). Particle state lives in primitive
   arrays; `spawn()` seeds each particle's tree anchor, canopy position, phase,
   spin and size from the configured seed and particle generation, and
   deterministic respawn occurs on ground contact or terrain-bound exit using the
