@@ -6,8 +6,8 @@
 -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="org.lineageos.sfworkload.game"
-    android:versionCode="39"
-    android:versionName="19">
+    android:versionCode="40"
+    android:versionName="20">
 
     <application
         android:allowBackup="false"

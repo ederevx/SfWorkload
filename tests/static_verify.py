@@ -75,6 +75,30 @@ EXPECTED_PRESETS = {
         "forest_branch_count": 6, "forest_shadow_map_px": 2048,
         "animate_transform": True, "coverage_permille": 1000, "work_units": 20000,
     }),
+    "app-forest-hq-750.json": ("app", "forest_gles3", {
+        "seed": 1, "worker_count": 2, "work_units": 20000, "target_duration_ms": 16,
+        "warmup_ms": 5000, "duration_ms": 30000, "repetitions": 1,
+        "mesh_grid": 32, "instance_count": 32, "shader_iterations": 1,
+        "render_passes": 2, "render_scale_permille": 750,
+        "forest_branch_count": 4, "forest_shadow_map_px": 512,
+        "coverage_permille": 1000, "animate_transform": True,
+    }),
+    "app-forest-hq-800.json": ("app", "forest_gles3", {
+        "seed": 1, "worker_count": 2, "work_units": 20000, "target_duration_ms": 16,
+        "warmup_ms": 5000, "duration_ms": 30000, "repetitions": 1,
+        "mesh_grid": 32, "instance_count": 32, "shader_iterations": 1,
+        "render_passes": 2, "render_scale_permille": 800,
+        "forest_branch_count": 4, "forest_shadow_map_px": 512,
+        "coverage_permille": 1000, "animate_transform": True,
+    }),
+    "app-forest-hq-875.json": ("app", "forest_gles3", {
+        "seed": 1, "worker_count": 2, "work_units": 20000, "target_duration_ms": 16,
+        "warmup_ms": 5000, "duration_ms": 30000, "repetitions": 1,
+        "mesh_grid": 32, "instance_count": 32, "shader_iterations": 1,
+        "render_passes": 2, "render_scale_permille": 875,
+        "forest_branch_count": 4, "forest_shadow_map_px": 512,
+        "coverage_permille": 1000, "animate_transform": True,
+    }),
 }
 
 
@@ -141,8 +165,8 @@ def main():
             fail(f"default-run {key}={DEFAULT.get(key)!r}, expected {expected!r}")
 
     presets = sorted((ROOT / "presets").glob("*.json"))
-    if len(presets) < 29:
-        fail(f"expected at least 29 presets, found {len(presets)}")
+    if len(presets) < 32:
+        fail(f"expected at least 32 presets, found {len(presets)}")
     for path in presets:
         check_preset(path, path.name in EXPECTED_PRESETS)
     for name, (mode, payload, fields) in EXPECTED_PRESETS.items():
@@ -152,6 +176,13 @@ def main():
         for key, value in fields.items():
             if merged.get(key) != value:
                 fail(f"{name}: {key}={merged.get(key)!r}, expected {value!r}")
+    hq_objects = []
+    for name in ("app-forest-hq-750.json", "app-forest-hq-800.json", "app-forest-hq-875.json"):
+        obj = json.loads((ROOT / "presets" / name).read_text())
+        obj.pop("render_scale_permille")
+        hq_objects.append(obj)
+    if not (hq_objects[0] == hq_objects[1] == hq_objects[2]):
+        fail("HQ presets must differ only in render_scale_permille")
 
     # Render evidence schema and emission.
     mode_evidence = (ROOT / "src/org/lineageos/sfworkload/ModeEvidence.java").read_text()
@@ -250,6 +281,49 @@ def main():
             fail(f"{name}: MIT SPDX header")
     if "import android" in fmesh or "import android" in fshaders:
         fail("ForestMesh/ForestShaders must stay host-testable (no android imports)")
+    ftextures_path = ROOT / "src/org/lineageos/sfworkload/ForestTextures.java"
+    if not ftextures_path.exists():
+        fail("ForestTextures.java missing")
+    ftextures = ftextures_path.read_text()
+    for needle in ("final class ForestTextures", "static Texture bark", "static Texture ground",
+                   "static Texture foliage", "mipmaps(", "LEAF_CUTOFF", "ForestMesh.mix64"):
+        if needle not in ftextures:
+            fail(f"ForestTextures missing {needle}")
+    if "import android" in ftextures:
+        fail("ForestTextures must stay host-testable (no android imports)")
+    if "SPDX-License-Identifier: MIT" not in ftextures:
+        fail("ForestTextures: MIT SPDX header")
+    for needle in ("GL_RGBA8", "glTexStorage2D", "glTexSubImage2D",
+                   "GL_LINEAR_MIPMAP_LINEAR", "materialTextures[0]", "uBark", "uGround",
+                   "uFoliage", "bindTreeAttributes", "glVertexAttribPointer(6, 2",
+                   "glVertexAttribPointer(7, 3", "GL_TEXTURE3", "GL_TEXTURE4",
+                   "GL_TEXTURE5", "SUN_DIR[0] * 45f"):
+        if needle not in forest:
+            fail(f"ForestRenderer missing {needle}")
+    if "-SUN_DIR[0] * 45f" in forest:
+        fail("shadow light camera must face the shading sun direction")
+    if "glGenerateMipmap" in forest:
+        fail("ForestRenderer must upload generated mip chains, not glGenerateMipmap")
+    forest_body = forest.split("void renderFrame(", 1)[1].split("void releaseGl(", 1)[0]
+    for bad in ("glTexStorage2D", "glTexSubImage2D", "glGenerateMipmap"):
+        if bad in forest_body:
+            fail(f"ForestRenderer per-frame render contains forbidden {bad}")
+    if forest_body.count("r.drawCalls++") != 9:
+        fail("ForestRenderer renderFrame must contain exactly 9 draw call increments")
+    if forest_body.count("r.completedInstances += n") != 2:
+        fail("ForestRenderer renderFrame must credit instances at both completion points")
+    if "r.drawCalls =" in forest_body or "r.completedInstances =" in forest_body:
+        fail("ForestRenderer renderFrame must not assign draw/instance totals from config")
+    for needle in ("uniform sampler2D uFoliage", "leafCoverage", "uBark", "uGround",
+                   "shadeFast", "layout(location = 6) in vec2 aUv",
+                   "layout(location = 7) in vec3 aDetailDelta",
+                   "vec3 local = aPosition - (1.0 - detail) * aDetailDelta",
+                   "smoothstep(100.0, 400.0, distance2)"):
+        if needle not in fshaders:
+            fail(f"ForestShaders missing {needle}")
+    post_shader = fshaders.split("static final String POST_FRAGMENT", 1)[1]
+    if "uTexel" in post_shader:
+        fail("POST_FRAGMENT must not require uTexel")
     for needle in ("precision highp sampler2DShadow", "sampler2DShadow", "dGgx",
                    "gSmith", "fSchlick", "metallic", "roughness",
                    "layout(location = 3) in vec4 iPosHeight",
@@ -274,8 +348,8 @@ def main():
         fail("HintWorkerPool must create engine for forest")
     for mf in ("AndroidManifest.xml", "AndroidManifestGame.xml"):
         t = (ROOT / mf).read_text()
-        if 'versionCode="39"' not in t or 'versionName="19"' not in t:
-            fail(f"{mf}: version 39/19")
+        if 'versionCode="40"' not in t or 'versionName="20"' not in t:
+            fail(f"{mf}: version 40/20")
         if "uses-permission" in t:
             fail(f"{mf}: no permissions allowed")
 
