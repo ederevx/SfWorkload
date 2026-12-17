@@ -398,6 +398,14 @@ def main():
                    "hashes(boolean includeLeaves)", "leaf_vertex=", "leaf_fragment="):
         if needle not in fshaders:
             fail(f"ForestShaders missing {needle}")
+    leaf_sources = fshaders.split(
+        "static final String LEAF_VERTEX =", 1
+    )[1].split("static String hashes(", 1)[0]
+    declared = set(re.findall(r"uniform\s+\w+\s+(u\w+);", leaf_sources))
+    resolved = set(re.findall(r'uniform\(leafProg,\s*"(u\w+)"\)', forest))
+    if declared != resolved:
+        fail(f"leaf uniform mismatch: unresolved={sorted(declared - resolved)}, "
+             f"undeclared={sorted(resolved - declared)}")
     fleaves_path = ROOT / "src/org/lineageos/sfworkload/ForestLeaves.java"
     if not fleaves_path.exists():
         fail("ForestLeaves.java missing")

@@ -483,7 +483,7 @@ final class ForestShaders {
             + TONEMAP
             + "uniform sampler2D uFoliage;\n"
             + "uniform vec3 uSunDir;\n"
-            + "uniform vec3 uCameraPos;\n"
+            + "uniform vec3 uCamPos;\n"
             + "uniform float uTime;\n"
             + "uniform float uChecksum;\n"
             + "uniform float uFogDensity;\n"
@@ -505,7 +505,7 @@ final class ForestShaders {
             + "  vec3 back = vec3(0.26, 0.32, 0.13) * 0.45\n"
             + "              * max(-dot(n, uSunDir), 0.0);\n"
             + "  vec3 albedo = leaf.rgb * (0.82 + 0.36 * vTint);\n"
-            + "  vec3 d = vWorldPos - uCameraPos;\n"
+            + "  vec3 d = vWorldPos - uCamPos;\n"
             + "  float dist = length(d);\n"
             + "  float heightFactor = clamp(1.0 - 0.045 * max(vWorldPos.y, 0.0), 0.55, 1.0);\n"
             + "  float opticalDepth = max(dist - 5.0, 0.0) * uFogDensity * heightFactor;\n"
