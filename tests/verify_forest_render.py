@@ -28,10 +28,19 @@ def expected_draws(render_passes, leaf_count=0):
     return 5 * render_passes - 1 + (render_passes - 1 if leaf_count else 0)
 
 
+def whole_number(config, key, default=0):
+    value = config.get(key, default)
+    if type(value) is int:
+        return value
+    if type(value) is float and value.is_integer():
+        return int(value)
+    fail(f"{key} must be a whole JSON number")
+
+
 def leaf_count_from_config(config):
-    version = int(config.get("forest_leaf_physics_version", 0))
-    count = int(config.get("forest_leaf_count", 0))
-    substeps = int(config.get("forest_leaf_substeps", 0))
+    version = whole_number(config, "forest_leaf_physics_version")
+    count = whole_number(config, "forest_leaf_count")
+    substeps = whole_number(config, "forest_leaf_substeps")
     if version not in (0, 1):
         fail(f"unknown forest leaf physics version {version}")
     if version == 0:
@@ -44,6 +53,8 @@ def leaf_count_from_config(config):
 
 
 def validate_rows(config, rows, ledger_sequences=None):
+    if config.get("payload", "forest_gles3") != "forest_gles3":
+        fail("forest render verification requires forest_gles3")
     render_passes = int(config["render_passes"])
     instance_count = int(config["instance_count"])
     leaf_count = leaf_count_from_config(config)
@@ -191,6 +202,18 @@ def self_test():
                 [fixture_row(1, 2, 32, 8192, completed_instances=64 + 4096)])
     expect_fail("unknown leaf version",
                 dict(leaf_base, forest_leaf_physics_version=2),
+                [fixture_row(1, 2, 32, 8192)])
+    expect_fail("boolean leaf version",
+                dict(leaf_base, forest_leaf_physics_version=True),
+                [fixture_row(1, 2, 32, 8192)])
+    expect_fail("string leaf count",
+                dict(leaf_base, forest_leaf_count="8192"),
+                [fixture_row(1, 2, 32, 8192)])
+    expect_fail("fractional leaf substeps",
+                dict(leaf_base, forest_leaf_substeps=4.5),
+                [fixture_row(1, 2, 32, 8192)])
+    expect_fail("incompatible payload",
+                dict(leaf_base, payload="engine_gles3"),
                 [fixture_row(1, 2, 32, 8192)])
     expect_fail("disabled with particles", {
         "render_passes": 2, "instance_count": 32,
