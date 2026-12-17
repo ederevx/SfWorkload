@@ -28,7 +28,7 @@ final class ForestTextures {
     }
 
     static final float LEAF_CUTOFF = 0.48f;
-    private static final int LEAF_CELLS = 8;
+    private static final int LEAF_CELLS = 10;
 
     private ForestTextures() {
     }
